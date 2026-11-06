@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render } from '@testing-library/svelte';
+import { fireEvent, render } from '@testing-library/svelte';
 import { expect, test } from 'vitest';
 import SurveyBuilder from '../src/lib/components/SurveyBuilder.svelte';
 import { countViews, validateSurveyConfig, type Question } from '../src/lib/types/survey';
@@ -236,4 +236,29 @@ test('view counter blocks saving at zero views and allows one to five', () => {
 	const one = renderBuilder(['q1']);
 	expect(one.getByText('1 von 5 Ansichten')).toBeTruthy();
 	expect(saveButton(one).disabled).toBe(false);
+});
+
+test('switching a number question away and back shows an empty bins field', async () => {
+	const questions: Question[] = [{ id: 'q1', text: 'A', type: 'number', bins: [] }];
+	const view = render(SurveyBuilder, {
+		props: { questions, dimensions: [], distributions: [], epsilon: 6 }
+	});
+	const binsField = () => view.getByPlaceholderText('0; 1000; 5000') as HTMLInputElement;
+	await fireEvent.input(binsField(), { target: { value: '0; 1000' } });
+	expect(binsField().value).toBe('0; 1000');
+	const typeSelect = view.getByLabelText('Typ') as HTMLSelectElement;
+	await fireEvent.change(typeSelect, { target: { value: 'single-choice' } });
+	await fireEvent.change(view.getByLabelText('Typ'), { target: { value: 'number' } });
+	expect(binsField().value).toBe('');
+});
+
+test('shows an inline error for an unparseable bin edge', async () => {
+	const questions: Question[] = [{ id: 'q1', text: 'A', type: 'number', bins: [] }];
+	const view = render(SurveyBuilder, {
+		props: { questions, dimensions: [], distributions: [], epsilon: 6 }
+	});
+	await fireEvent.input(view.getByPlaceholderText('0; 1000; 5000'), {
+		target: { value: '3x0; 5' }
+	});
+	expect(view.getByText('Ungültige Grenze: 3x0')).toBeTruthy();
 });

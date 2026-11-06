@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { parseBinEdges } from '../client/bin-parsing';
 	import { MAXIMUM_MULTI_CHOICE_OPTIONS, type Question, type QuestionType } from '../types/survey';
 
 	let { questions = $bindable() }: { questions: Question[] } = $props();
@@ -26,6 +27,7 @@
 
 	// Raw text per question so a trailing comma survives while typing.
 	let binTexts = $state<Record<string, string>>({});
+	let binErrors = $state<Record<string, string>>({});
 
 	function changeType(question: Question, type: QuestionType) {
 		question.type = type;
@@ -34,7 +36,10 @@
 		if (type === 'multi-choice' && question.options) {
 			question.options = question.options.slice(0, MAXIMUM_MULTI_CHOICE_OPTIONS);
 		}
-		if (type === 'number') question.bins ??= [];
+		// A stale text would show edges that are no longer in the model.
+		delete binTexts[question.id];
+		delete binErrors[question.id];
+		if (type === 'number') question.bins = [];
 		else delete question.bins;
 		if (type === 'range') question.range ??= { min: 1, max: 10 };
 		else delete question.range;
@@ -53,12 +58,13 @@
 
 	function setBins(question: Question, text: string) {
 		binTexts[question.id] = text;
-		question.bins = text
-			.split(',')
-			.map((part) => part.trim())
-			.filter((part) => part !== '')
-			.map(Number)
-			.filter((value) => Number.isFinite(value));
+		const result = parseBinEdges(text);
+		if (result.invalidToken !== undefined) {
+			binErrors[question.id] = `Ungültige Grenze: ${result.invalidToken}`;
+			return;
+		}
+		delete binErrors[question.id];
+		question.bins = result.edges;
 	}
 </script>
 
@@ -106,14 +112,17 @@
 			{/if}
 			{#if question.type === 'number'}
 				<label class="field">
-					<span class="label-text">Klassengrenzen (kommagetrennt)</span>
+					<span class="label-text">Klassengrenzen (mit Semikolon getrennt)</span>
 					<input
 						type="text"
-						value={binTexts[question.id] ?? (question.bins ?? []).join(', ')}
+						value={binTexts[question.id] ?? (question.bins ?? []).join('; ')}
 						oninput={(event) => setBins(question, event.currentTarget.value)}
-						placeholder="z.B. 0, 30, 60, 100"
+						placeholder="0; 1000; 5000"
 					/>
-					<span class="field-hint">Mindestens zwei aufsteigende Werte. Aus ihnen entstehen die Klassen der Auswertung.</span>
+					<span class="field-hint">Mindestens zwei aufsteigende Werte. Aus ihnen entstehen die Klassen der Auswertung. Dezimalzahlen mit Komma oder Punkt.</span>
+					{#if binErrors[question.id]}
+						<span class="field-error" role="alert">{binErrors[question.id]}</span>
+					{/if}
 				</label>
 			{/if}
 			{#if question.type === 'range' && question.range}
@@ -184,6 +193,11 @@
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
 		color: var(--color-muted);
+	}
+	.field-error {
+		font-size: var(--font-size-small);
+		color: var(--color-accent);
+		font-weight: 600;
 	}
 	.field-hint {
 		font-size: var(--font-size-small);
