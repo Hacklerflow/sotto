@@ -70,7 +70,10 @@
 		return known.length > 0 ? Math.min(...known) : null;
 	});
 	const noiseTooSmall = $derived(smallestPlusMinus !== null && smallestPlusMinus < MINIMUM_PLUS_MINUS);
-	const saveBlocked = $derived(views < 1 || views > MAXIMUM_VIEWS || noiseTooSmall || submitting);
+	let hasBinErrors = $state(false);
+	const saveBlocked = $derived(
+		views < 1 || views > MAXIMUM_VIEWS || noiseTooSmall || hasBinErrors || submitting
+	);
 
 	// A removed question must not stay behind as a hidden view.
 	$effect(() => {
@@ -84,7 +87,7 @@
 	}
 </script>
 
-<QuestionEditor bind:questions />
+<QuestionEditor bind:questions bind:hasBinErrors />
 
 <section>
 	<h2>Verteilungen</h2>
@@ -127,6 +130,9 @@
 </p>
 {#if views < 1}
 	<p class="hint">Mindestens eine Ansicht (Verteilung oder Dimension) ist nötig.</p>
+{/if}
+{#if hasBinErrors}
+	<p class="hint warning">Bitte zuerst die ungültigen Klassengrenzen korrigieren.</p>
 {/if}
 {#if noiseTooSmall}
 	<p class="hint warning">

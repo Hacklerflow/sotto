@@ -325,3 +325,52 @@ test('builder shows ± per view and blocks saving below ± 2', () => {
 	expect(enough.queryByText(/Zu wenig Rauschen/)).toBeNull();
 	expect(saveButton(enough).disabled).toBe(false);
 });
+
+test('a thousands separator gets its own hint', async () => {
+	const questions: Question[] = [{ id: 'q1', text: 'A', type: 'number', bins: [] }];
+	const view = render(SurveyBuilder, {
+		props: { questions, dimensions: [], distributions: [], epsilon: 6 }
+	});
+	await fireEvent.input(view.getByPlaceholderText('0; 1000; 5000'), {
+		target: { value: '0; 1.000' }
+	});
+	expect(view.getByText('Ungültige Grenze: 1.000 — Tausenderpunkt bitte weglassen')).toBeTruthy();
+});
+
+test('saving is blocked while a bin edge is invalid', async () => {
+	const questions: Question[] = [{ id: 'q1', text: 'A', type: 'number', bins: [0, 10] }];
+	const view = render(SurveyBuilder, {
+		props: { questions, dimensions: [], distributions: ['q1'], epsilon: 2 }
+	});
+	expect(saveButton(view).disabled).toBe(false);
+	const binsField = view.getByPlaceholderText('0; 1000; 5000');
+	await fireEvent.input(binsField, { target: { value: '0; 1x0' } });
+	expect(saveButton(view).disabled).toBe(true);
+	expect(view.getByText(/Klassengrenzen korrigieren/)).toBeTruthy();
+	await fireEvent.input(binsField, { target: { value: '0; 10' } });
+	expect(saveButton(view).disabled).toBe(false);
+});
+
+test('removing a question with an invalid bin edge unblocks saving', async () => {
+	const questions: Question[] = [
+		{ id: 'q1', text: 'A', type: 'number', bins: [0, 10] },
+		{ id: 'q2', text: 'B', type: 'single-choice', options: ['x', 'y'] }
+	];
+	const view = render(SurveyBuilder, {
+		props: { questions, dimensions: [], distributions: ['q2'], epsilon: 2 }
+	});
+	await fireEvent.input(view.getByPlaceholderText('0; 1000; 5000'), { target: { value: 'x' } });
+	expect(saveButton(view).disabled).toBe(true);
+	await fireEvent.click(view.getAllByRole('button', { name: 'Entfernen' })[0]);
+	expect(saveButton(view).disabled).toBe(false);
+});
+
+test('distributions must not repeat a question', () => {
+	expect(() =>
+		validateSurveyConfig({
+			questions: threeChoiceQuestions,
+			distributions: ['q1', 'q2', 'q1'],
+			epsilon: 6
+		})
+	).toThrow('distributions must not repeat a question');
+});

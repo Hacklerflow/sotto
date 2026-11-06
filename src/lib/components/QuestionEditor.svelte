@@ -2,7 +2,10 @@
 	import { parseBinEdges } from '../client/bin-parsing';
 	import { MAXIMUM_MULTI_CHOICE_OPTIONS, type Question, type QuestionType } from '../types/survey';
 
-	let { questions = $bindable() }: { questions: Question[] } = $props();
+	let {
+		questions = $bindable(),
+		hasBinErrors = $bindable(false)
+	}: { questions: Question[]; hasBinErrors?: boolean } = $props();
 
 	const typeLabels: Record<QuestionType, string> = {
 		number: 'Zahl',
@@ -22,12 +25,21 @@
 	}
 
 	function removeQuestion(index: number) {
-		questions.splice(index, 1);
+		const [removed] = questions.splice(index, 1);
+		// A new question may reuse the id; it must not inherit the old text or error.
+		delete binTexts[removed.id];
+		delete binErrors[removed.id];
+		refreshBinErrorFlag();
 	}
 
-	// Raw text per question so a trailing comma survives while typing.
+	// Raw text per question so a trailing separator survives while typing.
 	let binTexts = $state<Record<string, string>>({});
 	let binErrors = $state<Record<string, string>>({});
+
+	// Lets the builder block saving while an edge shown as invalid is not in the model.
+	function refreshBinErrorFlag(): void {
+		hasBinErrors = Object.keys(binErrors).length > 0;
+	}
 
 	function changeType(question: Question, type: QuestionType) {
 		question.type = type;
@@ -39,6 +51,7 @@
 		// A stale text would show edges that are no longer in the model.
 		delete binTexts[question.id];
 		delete binErrors[question.id];
+		refreshBinErrorFlag();
 		if (type === 'number') question.bins = [];
 		else delete question.bins;
 		if (type === 'range') question.range ??= { min: 1, max: 10 };
@@ -60,10 +73,14 @@
 		binTexts[question.id] = text;
 		const result = parseBinEdges(text);
 		if (result.invalidToken !== undefined) {
-			binErrors[question.id] = `Ungültige Grenze: ${result.invalidToken}`;
+			binErrors[question.id] = result.thousandsSeparator
+				? `Ungültige Grenze: ${result.invalidToken} — Tausenderpunkt bitte weglassen`
+				: `Ungültige Grenze: ${result.invalidToken}`;
+			refreshBinErrorFlag();
 			return;
 		}
 		delete binErrors[question.id];
+		refreshBinErrorFlag();
 		question.bins = result.edges;
 	}
 </script>

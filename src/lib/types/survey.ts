@@ -286,6 +286,10 @@ export function validateSurveyConfig(config: unknown): SurveyConfig {
 		}
 		return reference;
 	});
+	// A repeated distribution would publish the same view twice and spend its budget twice.
+	if (new Set(distributions).size !== distributions.length) {
+		throw new Error('distributions must not repeat a question');
+	}
 
 	const epsilon = config.epsilon ?? EPSILON_DEFAULT;
 	if (
