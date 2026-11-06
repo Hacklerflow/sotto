@@ -10,6 +10,7 @@ export const invitations = pgTable('invitations', {
 	id: uuid('id').primaryKey().defaultRandom(),
 	surveyId: uuid('survey_id').notNull(),
 	email: text('email').notNull(),
+	name: text('name').notNull(),
 	token: text('token').notNull().unique(),
 	redeemed: boolean('redeemed').notNull().default(false),
 	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()

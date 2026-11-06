@@ -32,7 +32,9 @@ function callFreeze(surveyId: string) {
 }
 
 async function signAndPool(surveyId: string): Promise<void> {
-	const [invitation] = await createInvitations(surveyId, [`freeze-${crypto.randomUUID()}@test.com`]);
+	const [invitation] = await createInvitations(surveyId, [
+		{ email: `freeze-${crypto.randomUUID()}@test.com`, name: 'Freeze' }
+	]);
 	const { userId } = await redeemInvitation(invitation.token);
 	const publicKey = await crypto.subtle.importKey(
 		'spki',

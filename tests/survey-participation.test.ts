@@ -93,12 +93,15 @@ test('SubmissionFlow retry does not request a second blind signature', async () 
 	await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
 });
 
-async function inviteUser(status = 'open') {
+async function inviteUser(status = 'open', inviteeNames = ['Teilnehmer']) {
 	const survey = await createSurvey('Participation', config);
 	if (status !== 'open') {
 		await answerDb.update(surveys).set({ status }).where(eq(surveys.id, survey.id));
 	}
-	const [invite] = await createInvitations(survey.id, [`part-${survey.id}@test.com`]);
+	const [invite] = await createInvitations(
+		survey.id,
+		inviteeNames.map((name, index) => ({ email: `part-${index}-${survey.id}@test.com`, name }))
+	);
 	const { userId } = await redeemInvitation(invite.token);
 	return { surveyId: survey.id, userId };
 }
@@ -127,4 +130,12 @@ test('load: unknown survey', async () => {
 	const { userId } = await inviteUser();
 	const result = await loadSurveyParticipation('00000000-0000-4000-8000-000000000000', userId);
 	expect(result.state).toBe('not-found');
+});
+
+test('names are returned without emails', async () => {
+	const { surveyId, userId } = await inviteUser('open', ['Zora Zeit', 'Anna Alt']);
+	const result = await loadSurveyParticipation(surveyId, userId);
+	if (result.state !== 'open') throw new Error('expected open');
+	expect(result.inviteeNames).toEqual(['Anna Alt', 'Zora Zeit']);
+	expect(JSON.stringify(result)).not.toContain('@');
 });

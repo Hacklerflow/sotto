@@ -38,7 +38,9 @@ async function setup() {
 		distributions: ['q1'],
 		epsilon: 6
 	});
-	const [invite] = await createInvitations(survey.id, [`blind-${survey.id}@test.com`]);
+	const [invite] = await createInvitations(survey.id, [
+		{ email: `blind-${survey.id}@test.com`, name: 'Blind' }
+	]);
 	const { userId } = await redeemInvitation(invite.token);
 	const publicKey = await importPublicKey((await getSurveyPublicKey(survey.id)) as string);
 	return { surveyId: survey.id, userId, publicKey };

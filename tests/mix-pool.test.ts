@@ -45,7 +45,10 @@ async function setup(participantCount: number) {
 		['verify']
 	);
 	const emails = Array.from({ length: participantCount }, (_, index) => `pool-${index}-${survey.id}@test.com`);
-	const invitations = await createInvitations(survey.id, emails);
+	const invitations = await createInvitations(
+		survey.id,
+		emails.map((email, index) => ({ email, name: `Teilnehmer ${index}` }))
+	);
 	const credentials = [];
 	for (const invitation of invitations) {
 		const { userId } = await redeemInvitation(invitation.token);

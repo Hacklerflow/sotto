@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { adminFetch } from '../../../../../lib/client/admin-session';
+	import { parseInviteeLines } from '../../../../../lib/client/invitee-lines';
 
 	interface Group {
 		id: string;
@@ -10,6 +11,7 @@
 	const surveyId = page.params.id;
 	let groups = $state<Group[]>([]);
 	let selectedGroupId = $state('');
+	let inviteeText = $state('');
 	interface Invitation {
 		email: string;
 		token: string;
@@ -35,16 +37,31 @@
 
 	async function send(event: SubmitEvent) {
 		event.preventDefault();
-		if (!selectedGroupId) {
-			message = 'Bitte eine Gruppe auswählen.';
-			return;
+		let requestBody: Record<string, unknown>;
+		if (selectedGroupId) {
+			requestBody = { surveyId, groupId: selectedGroupId };
+		} else {
+			const parsed = parseInviteeLines(inviteeText);
+			if (!parsed.ok) {
+				message = `Diese Zeilen passen nicht zum Format „Name <E-Mail>“: ${parsed.invalidLines.join(', ')}.`;
+				return;
+			}
+			if (parsed.invitees.length === 0) {
+				message = 'Bitte eine Gruppe auswählen oder Eingeladene eintragen.';
+				return;
+			}
+			requestBody = { surveyId, invitees: parsed.invitees };
 		}
 		sending = true;
 		try {
 			const response = await adminFetch('/api/admin/invitations', {
 				method: 'POST',
-				body: JSON.stringify({ surveyId, groupId: selectedGroupId })
+				body: JSON.stringify(requestBody)
 			});
+			if (response.status === 409) {
+				message = 'Einladungen sind gesperrt: Jemand hat die Umfrage bereits geöffnet.';
+				return;
+			}
 			if (!response.ok) {
 				const errorText = await response.text().catch(() => '');
 				message = `Fehler ${response.status}: ${errorText}`;
@@ -54,6 +71,7 @@
 			lastCreated = created;
 			message = `${created.length} Einladungen erstellt.`;
 			selectedGroupId = '';
+			inviteeText = '';
 			await loadProgress();
 		} finally {
 			sending = false;
@@ -103,7 +121,25 @@
 				<a href="/admin/groups/new">Gruppe erstellen</a>
 			</p>
 		{/if}
-		<button type="submit" class="send-btn" disabled={sending || !selectedGroupId}>
+		<label>
+			<span class="label-text">Oder Eingeladene eintragen</span>
+			<textarea
+				bind:value={inviteeText}
+				rows="6"
+				placeholder="Anna Muster &lt;anna@example.com&gt;"
+				disabled={selectedGroupId !== ''}
+			></textarea>
+		</label>
+		<p class="hint">
+			Eine Person pro Zeile im Format „Name &lt;E-Mail&gt;“. Alle Teilnehmenden sehen die Namen
+			der Eingeladenen, nie die E-Mail-Adressen. Sobald jemand die Umfrage geöffnet hat, sind
+			keine weiteren Einladungen mehr möglich.
+		</p>
+		<button
+			type="submit"
+			class="send-btn"
+			disabled={sending || (!selectedGroupId && inviteeText.trim() === '')}
+		>
 			{sending ? 'Wird gesendet …' : 'Einladungen erstellen'}
 		</button>
 	</form>
@@ -180,7 +216,15 @@
 		font-size: inherit;
 		font-family: inherit;
 	}
-	select:focus {
+	textarea {
+		padding: 10px 12px;
+		border: 1px solid var(--color-border);
+		border-radius: 8px;
+		font-size: inherit;
+		font-family: inherit;
+	}
+	select:focus,
+	textarea:focus {
 		outline: 2px solid var(--color-primary);
 		outline-offset: 1px;
 	}

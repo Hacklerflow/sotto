@@ -68,7 +68,10 @@ let issued: Invitation[];
 beforeAll(async () => {
 	survey = await createSurvey('E2E Survey', testConfig);
 	const emails = Array.from({ length: INVITED_COUNT }, (_, index) => `e2e-${survey.id}-${index}@example.test`);
-	issued = await createInvitations(survey.id, emails);
+	issued = await createInvitations(
+		survey.id,
+		emails.map((email, index) => ({ email, name: `Teilnehmer ${index}` }))
+	);
 });
 
 afterAll(async () => {

@@ -36,19 +36,50 @@ export async function createSurvey(title: string, config: SurveyConfig): Promise
 	return { ...row, config: row.config as SurveyConfig };
 }
 
-export async function createInvitations(surveyId: string, emails: string[]): Promise<Invitation[]> {
+export interface Invitee {
+	email: string;
+	name: string;
+}
+
+// Grants are deleted at freeze, so the grant check alone would reopen invitations afterwards;
+// the frozen flag closes that gap.
+async function assertInvitationsOpen(surveyId: string): Promise<void> {
+	const [grant] = await identityDb
+		.select({ userId: signingGrants.userId })
+		.from(signingGrants)
+		.where(eq(signingGrants.surveyId, surveyId))
+		.limit(1);
+	const [survey] = await answerDb
+		.select({ thresholdMet: surveys.thresholdMet })
+		.from(surveys)
+		.where(eq(surveys.id, surveyId));
+	if (grant || survey?.thresholdMet) throw new Error('invitations locked');
+}
+
+export async function createInvitations(
+	surveyId: string,
+	invitees: Invitee[]
+): Promise<Invitation[]> {
 	const [creator] = await identityDb
 		.select()
 		.from(surveyCreators)
 		.where(eq(surveyCreators.surveyId, surveyId));
 	if (!creator) throw new Error('survey not found');
-	const uniqueEmails = [...new Set(emails.map((email) => email.trim().toLowerCase()))].filter(
-		(email) => email.length > 0
-	);
-	if (uniqueEmails.length === 0) return [];
+	await assertInvitationsOpen(surveyId);
+	const nameByEmail = new Map<string, string>();
+	for (const invitee of invitees) {
+		const email = invitee.email.trim().toLowerCase();
+		if (email.length === 0) continue;
+		const name = invitee.name.trim();
+		if (name.length === 0) throw new Error('invitee name required');
+		if (!nameByEmail.has(email)) nameByEmail.set(email, name);
+	}
+	if (nameByEmail.size === 0) return [];
 	return identityDb
 		.insert(invitations)
-		.values(uniqueEmails.map((email) => ({ surveyId, email, token: generateToken() })))
+		.values(
+			[...nameByEmail].map(([email, name]) => ({ surveyId, email, name, token: generateToken() }))
+		)
 		.returning();
 }
 

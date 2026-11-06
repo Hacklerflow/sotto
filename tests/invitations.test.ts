@@ -40,20 +40,23 @@ test('createSurvey writes to both databases with the same id', async () => {
 
 test('createInvitations generates unique tokens per email', async () => {
 	const survey = await createSurvey('Test', defaultConfig);
-	const invites = await createInvitations(survey.id, ['a@test.com', 'b@test.com']);
+	const invites = await createInvitations(survey.id, [
+		{ email: 'a@test.com', name: 'A' },
+		{ email: 'b@test.com', name: 'B' }
+	]);
 	expect(invites).toHaveLength(2);
 	expect(invites[0].token).not.toBe(invites[1].token);
 });
 
 test('createInvitations rejects unknown survey', async () => {
 	await expect(
-		createInvitations('00000000-0000-4000-8000-000000000000', ['a@test.com'])
+		createInvitations('00000000-0000-4000-8000-000000000000', [{ email: 'a@test.com', name: 'A' }])
 	).rejects.toThrow('survey not found');
 });
 
 test('redeemInvitation creates user and marks token used', async () => {
 	const survey = await createSurvey('Test', defaultConfig);
-	const [invite] = await createInvitations(survey.id, [`a-${survey.id}@test.com`]);
+	const [invite] = await createInvitations(survey.id, [{ email: `a-${survey.id}@test.com`, name: 'A' }]);
 	const session = await redeemInvitation(invite.token);
 	expect(session.userId).toBeDefined();
 	expect(session.surveyId).toBe(survey.id);
@@ -61,7 +64,7 @@ test('redeemInvitation creates user and marks token used', async () => {
 
 test('redeemInvitation rejects already-used token', async () => {
 	const survey = await createSurvey('Test', defaultConfig);
-	const [invite] = await createInvitations(survey.id, [`b-${survey.id}@test.com`]);
+	const [invite] = await createInvitations(survey.id, [{ email: `b-${survey.id}@test.com`, name: 'B' }]);
 	await redeemInvitation(invite.token);
 	await expect(redeemInvitation(invite.token)).rejects.toThrow('already redeemed');
 });
@@ -74,8 +77,8 @@ test('redeemInvitation reuses the user for the same email across surveys', async
 	const email = `shared-${crypto.randomUUID()}@test.com`;
 	const first = await createSurvey('One', defaultConfig);
 	const second = await createSurvey('Two', defaultConfig);
-	const [inviteOne] = await createInvitations(first.id, [email]);
-	const [inviteTwo] = await createInvitations(second.id, [email]);
+	const [inviteOne] = await createInvitations(first.id, [{ email, name: 'Shared' }]);
+	const [inviteTwo] = await createInvitations(second.id, [{ email, name: 'Shared' }]);
 	const sessionOne = await redeemInvitation(inviteOne.token);
 	const sessionTwo = await redeemInvitation(inviteTwo.token);
 	expect(sessionOne.userId).toBe(sessionTwo.userId);
@@ -83,7 +86,11 @@ test('redeemInvitation reuses the user for the same email across surveys', async
 
 test('getSurveyProgress counts invitations and responses separately', async () => {
 	const survey = await createSurvey('Progress', defaultConfig);
-	await createInvitations(survey.id, ['p1@test.com', 'p2@test.com', 'p3@test.com']);
+	await createInvitations(survey.id, [
+		{ email: 'p1@test.com', name: 'P1' },
+		{ email: 'p2@test.com', name: 'P2' },
+		{ email: 'p3@test.com', name: 'P3' }
+	]);
 	await answerDb
 		.insert(responses)
 		.values({ surveyId: survey.id, blindSignature: 'sig', answers: {} });
@@ -92,7 +99,7 @@ test('getSurveyProgress counts invitations and responses separately', async () =
 
 test('invite load does not reveal redemption', async () => {
 	const survey = await createSurvey('Oracle', defaultConfig);
-	const [invite] = await createInvitations(survey.id, [`oracle-${survey.id}@test.com`]);
+	const [invite] = await createInvitations(survey.id, [{ email: `oracle-${survey.id}@test.com`, name: 'Oracle' }]);
 	const before = await getInvitationInfo(invite.token);
 	await redeemInvitation(invite.token);
 	const after = await getInvitationInfo(invite.token);
@@ -115,4 +122,31 @@ test('freeze removes signing grants', async () => {
 	await deleteSigningGrants(survey.id);
 	const remaining = await identityDb.select().from(signingGrants).where(eq(signingGrants.userId, user.id));
 	expect(remaining.map((row) => row.surveyId)).toEqual([other.id]);
+});
+
+test('invitations lock after first signature', async () => {
+	const survey = await createSurvey('Lock', defaultConfig);
+	const [invite] = await createInvitations(survey.id, [
+		{ email: `lock-${survey.id}@test.com`, name: 'Lock' }
+	]);
+	const { userId } = await redeemInvitation(invite.token);
+	await identityDb.insert(signingGrants).values({ userId, surveyId: survey.id });
+	await expect(
+		createInvitations(survey.id, [{ email: `late-${survey.id}@test.com`, name: 'Late' }])
+	).rejects.toThrow('invitations locked');
+});
+
+test('invitations stay locked after freeze removed the grants', async () => {
+	const survey = await createSurvey('Frozen lock', defaultConfig);
+	await answerDb.update(surveys).set({ thresholdMet: true }).where(eq(surveys.id, survey.id));
+	await expect(
+		createInvitations(survey.id, [{ email: `late-${survey.id}@test.com`, name: 'Late' }])
+	).rejects.toThrow('invitations locked');
+});
+
+test('invitee name required', async () => {
+	const survey = await createSurvey('Name', defaultConfig);
+	await expect(
+		createInvitations(survey.id, [{ email: `n-${survey.id}@test.com`, name: '  ' }])
+	).rejects.toThrow('invitee name required');
 });

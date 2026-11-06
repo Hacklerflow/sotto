@@ -54,6 +54,18 @@
 				<h1>{participation.title}</h1>
 				<p class="anonymous-hint">Deine Antworten werden kryptografisch anonymisiert.</p>
 			</header>
+			<section class="invitees">
+				<h2>Eingeladen sind</h2>
+				<ul>
+					{#each participation.inviteeNames as inviteeName}
+						<li>{inviteeName}</li>
+					{/each}
+				</ul>
+				<p class="invitee-hint">
+					Kennst du jemanden nicht? Dann antworte nicht und melde dich bei der Person, die dich
+					eingeladen hat.
+				</p>
+			</section>
 			<SurveyForm
 				config={participation.config}
 				surveyId={data.surveyId}
@@ -92,6 +104,24 @@
 		letter-spacing: -0.04em;
 		margin: 0;
 		color: var(--color-muted);
+	}
+	.invitees {
+		margin: var(--space-2) 0 var(--space-3);
+		padding: var(--space-2);
+		border: 1px solid var(--color-border);
+		border-radius: 8px;
+	}
+	.invitees h2 {
+		font-size: var(--font-size-h5);
+		margin: 0 0 var(--space-1);
+	}
+	.invitees ul {
+		margin: 0 0 var(--space-1);
+		padding-left: 1.2rem;
+	}
+	.invitee-hint {
+		margin: 0;
+		font-weight: 600;
 	}
 	h1 {
 		font-size: var(--font-size-h3);

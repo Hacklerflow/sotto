@@ -15,6 +15,8 @@ export type SurveyParticipation =
 			config: SurveyConfig;
 			// A signature was already issued: the browser may still hold the credential for a retry.
 			alreadySigned: boolean;
+			// Names only, never e-mail addresses: lets participants spot strangers on the list.
+			inviteeNames: string[];
 	  };
 
 export async function loadSurveyParticipation(
@@ -46,10 +48,17 @@ export async function loadSurveyParticipation(
 		.from(signingGrants)
 		.where(and(eq(signingGrants.userId, userId), eq(signingGrants.surveyId, surveyId)));
 
+	const nameRows = await identityDb
+		.select({ name: invitations.name })
+		.from(invitations)
+		.where(eq(invitations.surveyId, surveyId));
+	const inviteeNames = nameRows.map((row) => row.name).sort((a, b) => a.localeCompare(b, 'de'));
+
 	return {
 		state: 'open',
 		title: survey.title,
 		config: validateSurveyConfig(survey.config),
-		alreadySigned: grant !== undefined
+		alreadySigned: grant !== undefined,
+		inviteeNames
 	};
 }

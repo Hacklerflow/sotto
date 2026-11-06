@@ -30,7 +30,7 @@ afterAll(async () => {
 
 async function obtainCredential(targetSurveyId: string) {
 	const [invitation] = await createInvitations(targetSurveyId, [
-		`aggregator-${crypto.randomUUID()}@test.com`
+		{ email: `aggregator-${crypto.randomUUID()}@test.com`, name: 'Aggregator' }
 	]);
 	const { userId } = await redeemInvitation(invitation.token);
 	const publicKey = await crypto.subtle.importKey(
