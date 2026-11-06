@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { RSABSSA } from '@cloudflare/blindrsa-ts';
 import { answerDb } from './answer-db';
 import { identityDb } from './identity-db';
+import { lockSurveyInvitations } from './survey-invitation-lock';
 import {
 	invitations,
 	signingGrants,
@@ -98,11 +99,15 @@ export async function blindSign(
 	if (!keyRow) throw new Error('survey not found');
 	if (!(await isEligible(userId, surveyId))) throw new Error('not eligible');
 
-	const [grant] = await identityDb
-		.insert(signingGrants)
-		.values({ userId, surveyId })
-		.onConflictDoNothing()
-		.returning();
+	const grant = await identityDb.transaction(async (transaction) => {
+		await lockSurveyInvitations(transaction, surveyId);
+		const [inserted] = await transaction
+			.insert(signingGrants)
+			.values({ userId, surveyId })
+			.onConflictDoNothing()
+			.returning();
+		return inserted;
+	});
 	if (!grant) throw new Error('already signed');
 
 	try {

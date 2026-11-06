@@ -4,6 +4,7 @@ import { answerDb } from './answer-db';
 import { identityDb } from './identity-db';
 import { invitations, signingGrants, surveyCreators, surveySigningKeys, users } from '../../../drizzle/identity-schema';
 import { responses, surveyPublicKeys, surveys } from '../../../drizzle/answer-schema';
+import { lockSurveyInvitations, type IdentityTransaction } from './survey-invitation-lock';
 import { generateSurveyKeyMaterial } from './blind-signer';
 import type { Survey, SurveyConfig } from '../types/survey';
 
@@ -43,8 +44,11 @@ export interface Invitee {
 
 // Grants are deleted at freeze, so the grant check alone would reopen invitations afterwards;
 // the frozen flag closes that gap.
-async function assertInvitationsOpen(surveyId: string): Promise<void> {
-	const [grant] = await identityDb
+async function assertInvitationsOpen(
+	transaction: IdentityTransaction,
+	surveyId: string
+): Promise<void> {
+	const [grant] = await transaction
 		.select({ userId: signingGrants.userId })
 		.from(signingGrants)
 		.where(eq(signingGrants.surveyId, surveyId))
@@ -65,7 +69,6 @@ export async function createInvitations(
 		.from(surveyCreators)
 		.where(eq(surveyCreators.surveyId, surveyId));
 	if (!creator) throw new Error('survey not found');
-	await assertInvitationsOpen(surveyId);
 	const nameByEmail = new Map<string, string>();
 	for (const invitee of invitees) {
 		const email = invitee.email.trim().toLowerCase();
@@ -75,12 +78,16 @@ export async function createInvitations(
 		if (!nameByEmail.has(email)) nameByEmail.set(email, name);
 	}
 	if (nameByEmail.size === 0) return [];
-	return identityDb
-		.insert(invitations)
-		.values(
-			[...nameByEmail].map(([email, name]) => ({ surveyId, email, name, token: generateToken() }))
-		)
-		.returning();
+	return identityDb.transaction(async (transaction) => {
+		await lockSurveyInvitations(transaction, surveyId);
+		await assertInvitationsOpen(transaction, surveyId);
+		return transaction
+			.insert(invitations)
+			.values(
+				[...nameByEmail].map(([email, name]) => ({ surveyId, email, name, token: generateToken() }))
+			)
+			.returning();
+	});
 }
 
 // No 'redeemed' state: the admin holds every token, so the public page must not tell whether
