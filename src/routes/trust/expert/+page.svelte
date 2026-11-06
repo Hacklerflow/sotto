@@ -57,7 +57,7 @@
 		<div class="db-grid">
 			<div class="db-card">
 				<h3>Identity-DB</h3>
-				<p>Einladungen, E-Mail-Hashes, Einlöse-Status, Gruppen. Weiß wer teilnehmen darf.</p>
+				<p>Einladungen, E-Mail-Adressen, Einlöse-Status, Gruppen. Weiß wer teilnehmen darf.</p>
 			</div>
 			<div class="db-card">
 				<h3>Answer-DB</h3>
@@ -69,14 +69,29 @@
 			Die einzige Stelle, die beide liest, ist <code>getSurveyProgress()</code> — diese Funktion
 			gibt ausschließlich Anzahlen zurück, keine Zuordnungen.
 		</p>
+		<p>
+			Auch die Reihenfolge verrät nichts: Antworten tragen keinen Zeitstempel, und bei jeder
+			Einreichung schreibt der Server alle Antworten der Umfrage in einer einzigen Transaktion
+			in zufälliger Reihenfolge neu. Weder die Speicherposition noch die Transaktionsnummer einer
+			Zeile zeigt, wann sie eingegangen ist.
+		</p>
 	</section>
 
 	<section>
 		<h2>k-Anonymität</h2>
 		<p>
-			Ergebnisse werden erst sichtbar, wenn ein Schwellenwert erreicht ist.
-			Numerische Dimensionen werden zusätzlich in Gruppen zusammengefasst (Binning),
-			sodass auch aus der Verteilung keine Rückschlüsse auf einzelne Antworten möglich sind.
+			Ergebnisse werden erst sichtbar, wenn mindestens 10 Antworten vorliegen.
+			Numerische Dimensionen werden in Gruppen zusammengefasst (Binning). Kategorien und
+			Kombinationen, die auf weniger als 3 Personen zutreffen, werden unterdrückt. Bleibt in
+			einer Zeile oder Spalte genau eine Zelle versteckt, wird eine weitere versteckt, damit
+			sich die erste nicht aus den Summen zurückrechnen lässt.
+		</p>
+		<p>
+			Die Ergebnisse werden genau einmal eingefroren. Danach ist die Umfrage endgültig
+			geschlossen und kann nicht wieder geöffnet werden, sonst ließe sich eine Nachzügler-Antwort
+			aus der Differenz zweier Stände ablesen. Es gibt keinen Export von Einzelantworten und keine
+			frei wählbaren Kreuztabellen: Sichtbar sind nur die Gegenüberstellungen, die der Ersteller
+			vor dem Einfrieren festgelegt hat.
 		</p>
 	</section>
 
@@ -84,10 +99,18 @@
 		<h2>Was Sotto nicht schützt</h2>
 		<p>
 			Sotto garantiert Anonymität der Antworten, nicht absolute Privatsphäre.
-			Netzwerkmetadaten (IP-Adresse, Timing) werden bei der Einreichung übertragen.
-			Ein Reverse-Proxy oder VPN kann dieses Risiko mindern. Sotto selbst loggt keine
-			IP-Adressen bei der Einreichung, aber das ist eine Konfigurationssache, kein
-			kryptografisches Versprechen.
+			Signieranfrage und Einreichung kommen normalerweise von derselben IP-Adresse. Sotto
+			speichert keine IP-Adressen, und der Webserver führt für Sotto kein Zugriffsprotokoll. Das
+			ist aber eine Betriebszusage, kein kryptografisches Versprechen. Wer sich davor schützen
+			will, sendet die Antwort über ein anderes Netz, ein VPN oder Tor.
+		</p>
+		<p>
+			Die Garantie gilt gegen jeden, der Datenbanken, Protokolle oder die Admin-Oberfläche
+			einsieht, auch nachträglich. Sie gilt nicht gegen einen Betreiber, der den ausgelieferten
+			Code verändert oder während der laufenden Umfrage jede einzelne Einreichung live mitschneidet.
+			Dagegen hilft nur, den laufenden Build mit dem Quellcode abzugleichen (siehe unten). Bis
+			PostgreSQL alte Zeilenversionen aufräumt, können Reste der früheren Reihenfolge kurzzeitig
+			auf der Festplatte liegen.
 		</p>
 	</section>
 

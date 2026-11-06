@@ -27,6 +27,12 @@ function formatNumber(value: number): string {
 	return String(rounded);
 }
 
+export function roundToSignificantDigits(value: number, digits: number): number {
+	if (value === 0 || !Number.isFinite(value)) return value;
+	const magnitude = 10 ** (Math.floor(Math.log10(Math.abs(value))) - digits + 1);
+	return Math.round(value / magnitude) * magnitude;
+}
+
 // Outer edges are widened to a power-of-ten multiple of the value range so a lone
 // outlier's exact value never appears in a bin label.
 function coarsenOuterEdges(minimum: number, maximum: number): [number, number] {
@@ -39,7 +45,10 @@ function coarsenOuterEdges(minimum: number, maximum: number): [number, number] {
 export function computeQuartileBins(values: number[]): NumericBins {
 	if (values.length === 0) return { edges: [], labels: [] };
 	const sorted = [...values].sort((a, b) => a - b);
-	const inner = [0.25, 0.5, 0.75].map((fraction) => quantile(sorted, fraction));
+	// Rounded: an exact quantile (e.g. the median of an odd count) is one person's exact answer.
+	const inner = [0.25, 0.5, 0.75].map((fraction) =>
+		roundToSignificantDigits(quantile(sorted, fraction), 2)
+	);
 	const [lowerEdge, upperEdge] = coarsenOuterEdges(sorted[0], sorted[sorted.length - 1]);
 	const edges = [lowerEdge, ...inner, upperEdge].filter(
 		(edge, index, all) => index === 0 || edge > all[index - 1]

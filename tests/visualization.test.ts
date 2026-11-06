@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 import HeroNumber from '../src/lib/components/HeroNumber.svelte';
 import InsightCard from '../src/lib/components/InsightCard.svelte';
 import { barOption, sankeyOption, scatterOption } from '../src/lib/charts/options';
-import { boldContrastTheme } from '../src/lib/charts/theme';
+import { boldContrastTheme, SIGNAL_COLORS } from '../src/lib/charts/theme';
 import type { AggregatedDimension } from '../src/lib/server/aggregator';
 
 const dimension: AggregatedDimension = {
@@ -55,7 +55,7 @@ test('InsightCard omits the badge for ordinary correlations', () => {
 });
 
 test('theme uses the signal colors and no gridlines', () => {
-	expect(boldContrastTheme.color).toEqual(['#ff2d55', '#5856d6', '#007aff', '#34c759', '#ffcc00']);
+	expect(boldContrastTheme.color).toEqual([...SIGNAL_COLORS]);
 	expect(boldContrastTheme.valueAxis.splitLine.show).toBe(false);
 });
 

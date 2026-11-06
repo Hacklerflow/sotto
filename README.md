@@ -94,7 +94,7 @@ docker compose exec sotto-answer-db pg_dump -U sotto sotto_answer > answer-backu
 │  (port 5433)│          │ (port 5434)  │
 │             │          │              │
 │ invitations │          │ surveys      │
-│ email hashes│   no FK  │ public keys  │
+│ emails      │   no FK  │ public keys  │
 │ groups      │◄────────►│ responses    │
 │ sessions    │          │ snapshots    │
 └─────────────┘          └──────────────┘

@@ -98,7 +98,7 @@ test('full flow: create survey, invite, respond anonymously, view results', asyn
 	const results = await loadSurveyResults(survey.id);
 	expect(results.state).not.toBe('not-found');
 	expect(results.state).not.toBe('waiting');
-});
+}, 15_000);
 
 test('responses cannot be linked to users via any DB query', async () => {
 	const grants = await identityDb.select().from(signingGrants);

@@ -7,7 +7,6 @@
 	import BubbleChart from '../../../../lib/components/charts/BubbleChart.svelte';
 	import BarChart from '../../../../lib/components/charts/BarChart.svelte';
 	import DistributionBar from '../../../../lib/components/charts/DistributionBar.svelte';
-	import Explorer from '../../../../lib/components/Explorer.svelte';
 	import type { SurveyResults } from '../../../../lib/server/results';
 
 	let { data }: { data: { results: Exclude<SurveyResults, { state: 'not-found' }>; surveyId: string } } = $props();
@@ -112,10 +111,6 @@
 				{/each}
 			</section>
 		{/if}
-
-		<section class="explorer-section">
-			<Explorer surveyId={data.surveyId} questions={config.questions} />
-		</section>
 	</main>
 {/if}
 
@@ -213,9 +208,6 @@
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
 		color: var(--color-muted);
-	}
-	.explorer-section {
-		margin: var(--space-4) 0;
 	}
 	.trust {
 		max-width: 64rem;

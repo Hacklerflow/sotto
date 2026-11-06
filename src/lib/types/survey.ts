@@ -123,7 +123,8 @@ export function validateAnswers(
 				) {
 					throw new Error(`answer for ${question.id} must be an array of valid options`);
 				}
-				validated[question.id] = value;
+				// Deduplicated: ["A","A"] would count one person twice and fake a group of k.
+				validated[question.id] = [...new Set(value)];
 				break;
 		}
 	}

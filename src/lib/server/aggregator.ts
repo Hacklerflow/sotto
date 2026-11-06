@@ -2,7 +2,13 @@ import { eq } from 'drizzle-orm';
 import { answerDb } from './answer-db';
 import { resultSnapshots, surveys } from '../../../drizzle/answer-schema';
 import type { ChartType, Question } from '../types/survey';
-import { buildLabeler, isNumericQuestion, MINIMUM_GROUP_SIZE, type Answers } from './binning';
+import {
+	buildLabeler,
+	isNumericQuestion,
+	MINIMUM_GROUP_SIZE,
+	roundToSignificantDigits,
+	type Answers
+} from './binning';
 import { loadSurveyForAggregation, MINIMUM_RESPONSES } from './threshold';
 
 export type AggregatedPoint = {
@@ -93,6 +99,42 @@ function findSuppressedCategories(
 	return { suppressed, suppressedOptions };
 }
 
+type CrossTabCell = { x: string; y: string; count: number };
+
+// Label for "question not answered". Such cells, and cells with a suppressed option, still count
+// towards the published category totals, so they take part in suppression but are never shown.
+const UNANSWERED = '\u0000unanswered';
+
+// Primary suppression hides cells below the minimum. Row and column totals stay derivable
+// (category counts, bin sizes), so a line with exactly one hidden cell would give that cell
+// away by subtraction. Hide the smallest visible cell of such a line until no line is left
+// with a single hidden cell.
+export function applySecondarySuppression<Cell extends CrossTabCell>(
+	cells: Cell[],
+	minimum: number,
+	alwaysHidden: (cell: Cell) => boolean = () => false
+): Cell[] {
+	const hidden = new Set(cells.filter((cell) => cell.count < minimum || alwaysHidden(cell)));
+	let changed = hidden.size > 0;
+	while (changed) {
+		changed = false;
+		for (const axis of ['x', 'y'] as const) {
+			const lines = new Map<string, Cell[]>();
+			for (const cell of cells) lines.set(cell[axis], [...(lines.get(cell[axis]) ?? []), cell]);
+			for (const lineCells of lines.values()) {
+				if (lineCells.filter((cell) => hidden.has(cell)).length !== 1) continue;
+				const smallestVisible = lineCells
+					.filter((cell) => !hidden.has(cell))
+					.sort((a, b) => a.count - b.count)[0];
+				if (!smallestVisible) continue;
+				hidden.add(smallestVisible);
+				changed = true;
+			}
+		}
+	}
+	return cells.filter((cell) => !hidden.has(cell));
+}
+
 function aggregate(
 	config: Awaited<ReturnType<typeof loadSurveyForAggregation>>['config'],
 	answers: Answers[]
@@ -115,15 +157,10 @@ function aggregate(
 		for (const response of answers) {
 			const xLabels = xLabeler(response);
 			const yLabels = yLabeler(response);
-			if (!xLabels || !yLabels) continue;
+			if (!xLabels && !yLabels) continue;
 			const sizeValue = sizeQuestion ? response[sizeQuestion.id] : undefined;
-			for (const x of xLabels) {
-				for (const y of yLabels) {
-					if (
-						suppressed.has(suppressionKey(xQuestion.id, x)) ||
-						suppressed.has(suppressionKey(yQuestion.id, y))
-					)
-						continue;
+			for (const x of xLabels ?? [UNANSWERED]) {
+				for (const y of yLabels ?? [UNANSWERED]) {
 					const key = JSON.stringify([x, y]);
 					const cell = cells.get(key) ?? { x, y, count: 0, sizes: [] };
 					cell.count += 1;
@@ -133,22 +170,33 @@ function aggregate(
 			}
 		}
 
+		const allCells = [...cells.values()];
+		const visibleCells = applySecondarySuppression(
+			allCells,
+			MINIMUM_GROUP_SIZE,
+			(cell) =>
+				cell.x === UNANSWERED ||
+				cell.y === UNANSWERED ||
+				suppressed.has(suppressionKey(xQuestion.id, cell.x)) ||
+				suppressed.has(suppressionKey(yQuestion.id, cell.y))
+		);
+		const suppressedCells = allCells.filter(
+			(cell) => cell.x !== UNANSWERED && cell.y !== UNANSWERED
+		).length - visibleCells.length;
 		const points: AggregatedPoint[] = [];
-		let suppressedCells = 0;
-		for (const cell of cells.values()) {
-			if (cell.count < MINIMUM_GROUP_SIZE) {
-				suppressedCells += 1;
-				continue;
-			}
+		for (const cell of visibleCells) {
 			const point: AggregatedPoint = {
 				x: cell.x,
 				y: cell.y,
 				count: cell.count
 			};
-			if (cell.sizes.length > 0) {
-				point.size =
-					Math.round((cell.sizes.reduce((sum, size) => sum + size, 0) / cell.sizes.length) * 100) /
-					100;
+			// A mean over fewer than k values would expose them; two significant digits blunt
+			// recovery of one value by someone who knows the others.
+			if (cell.sizes.length >= MINIMUM_GROUP_SIZE) {
+				point.size = roundToSignificantDigits(
+					cell.sizes.reduce((sum, size) => sum + size, 0) / cell.sizes.length,
+					2
+				);
 			}
 			points.push(point);
 		}
@@ -161,7 +209,9 @@ function aggregate(
 				const y = response[yQuestion.id];
 				if (typeof x === 'number' && typeof y === 'number') pairs.push([x, y]);
 			}
-			correlation = pearsonCorrelation(pairs);
+			// Few pairs make the coefficient a near-exact fingerprint of individual answers.
+			const coefficient = pairs.length >= MINIMUM_RESPONSES ? pearsonCorrelation(pairs) : null;
+			correlation = coefficient === null ? null : Math.round(coefficient * 100) / 100;
 		}
 
 		const result: AggregatedDimension = {
@@ -220,84 +270,6 @@ function aggregate(
 		categories,
 		suppressedCategories: [...suppressedOptions].sort()
 	};
-}
-
-export function aggregateSingleDimension(
-	questions: Question[],
-	answers: Answers[],
-	xAxisId: string,
-	yAxisId: string,
-	chartType: ChartType
-): AggregatedDimension {
-	const findQuestion = (id: string): Question => {
-		const question = questions.find((candidate) => candidate.id === id);
-		if (!question) throw new Error(`unknown question id: ${id}`);
-		return question;
-	};
-	const { suppressed } = findSuppressedCategories(questions, answers);
-	const xQuestion = findQuestion(xAxisId);
-	const yQuestion = findQuestion(yAxisId);
-	const xLabeler = buildLabeler(xQuestion, answers);
-	const yLabeler = buildLabeler(yQuestion, answers);
-
-	const cells = new Map<string, { x: string; y: string; count: number }>();
-	for (const response of answers) {
-		const xLabels = xLabeler(response);
-		const yLabels = yLabeler(response);
-		if (!xLabels || !yLabels) continue;
-		for (const x of xLabels) {
-			for (const y of yLabels) {
-				if (
-					suppressed.has(suppressionKey(xQuestion.id, x)) ||
-					suppressed.has(suppressionKey(yQuestion.id, y))
-				)
-					continue;
-				const key = JSON.stringify([x, y]);
-				const cell = cells.get(key) ?? { x, y, count: 0 };
-				cell.count += 1;
-				cells.set(key, cell);
-			}
-		}
-	}
-
-	const points: AggregatedPoint[] = [];
-	let suppressedCells = 0;
-	for (const cell of cells.values()) {
-		if (cell.count < MINIMUM_GROUP_SIZE) {
-			suppressedCells += 1;
-			continue;
-		}
-		points.push({ x: cell.x, y: cell.y, count: cell.count });
-	}
-
-	let correlation: number | null = null;
-	if (isNumericQuestion(xQuestion) && isNumericQuestion(yQuestion)) {
-		const pairs: [number, number][] = [];
-		for (const response of answers) {
-			const x = response[xQuestion.id];
-			const y = response[yQuestion.id];
-			if (typeof x === 'number' && typeof y === 'number') pairs.push([x, y]);
-		}
-		correlation = pearsonCorrelation(pairs);
-	}
-
-	const result: AggregatedDimension = {
-		index: 0,
-		chartType,
-		xAxis: xAxisId,
-		yAxis: yAxisId,
-		points,
-		correlation,
-		suppressedCells
-	};
-	if (chartType === 'sankey') {
-		result.flows = points.map((point) => ({
-			source: point.x,
-			target: point.y,
-			count: point.count
-		}));
-	}
-	return result;
 }
 
 export class AlreadyFrozenError extends Error {

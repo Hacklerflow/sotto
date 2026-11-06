@@ -109,6 +109,7 @@ export async function submitAnonymous(
 	const response = await fetch('/api/submit-anonymous', {
 		method: 'POST',
 		credentials: 'omit',
+		referrerPolicy: 'no-referrer',
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify({
 			surveyId,

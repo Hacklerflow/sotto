@@ -9,6 +9,8 @@
 		id: string;
 		title: string;
 		status: string;
+		// Set when the results are frozen; a frozen survey can never be reopened.
+		thresholdMet: boolean;
 		config: SurveyConfig;
 	}
 
@@ -83,7 +85,10 @@
 				return;
 			}
 			freezeSuccess = true;
-			if (survey) survey.status = 'closed';
+			if (survey) {
+				survey.status = 'closed';
+				survey.thresholdMet = true;
+			}
 		} catch {
 			freezeError = 'Verbindungsfehler.';
 		} finally {
@@ -161,13 +166,14 @@
 	<nav class="actions">
 		<a href="/admin/surveys/{surveyId}/invitations" class="action-btn">Teilnehmer einladen</a>
 		<a href="/survey/{surveyId}/results" class="action-btn">Ergebnisse ansehen</a>
-		<a href="/api/admin/surveys/{surveyId}/export" class="action-btn secondary" download>CSV-Export</a>
 		<button type="button" class="action-btn secondary" onclick={copyResultsLink}>
 			{copied ? 'Kopiert!' : 'Ergebnis-Link kopieren'}
 		</button>
-		<button type="button" class="action-btn" class:danger={survey.status === 'open'} disabled={toggling} onclick={toggleStatus}>
-			{toggling ? '…' : survey.status === 'open' ? 'Umfrage schließen' : 'Umfrage wieder öffnen'}
-		</button>
+		{#if !survey.thresholdMet}
+			<button type="button" class="action-btn" class:danger={survey.status === 'open'} disabled={toggling} onclick={toggleStatus}>
+				{toggling ? '…' : survey.status === 'open' ? 'Umfrage schließen' : 'Umfrage wieder öffnen'}
+			</button>
+		{/if}
 		{#if confirmDelete}
 			<button type="button" class="action-btn danger" disabled={deleting} onclick={deleteSurvey}>
 				{deleting ? 'Wird gelöscht …' : 'Wirklich löschen'}

@@ -101,7 +101,7 @@
 					</svg>
 				</div>
 				<h3>k-Anonymität</h3>
-				<p>Ergebnisse erscheinen erst, wenn genug Personen geantwortet haben. Einzelne Stimmen lassen sich nie herauslesen.</p>
+				<p>Ergebnisse erscheinen erst, wenn genug Personen geantwortet haben. Alles, was auf weniger als drei Personen zutrifft, wird ausgeblendet.</p>
 			</div>
 		</div>
 	</section>
