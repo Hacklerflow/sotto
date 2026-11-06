@@ -2,12 +2,13 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { answerDb } from './answer-db';
 import { hashSignature, verifyCredential } from './blind-signer';
 import type { AnswerDatabaseExecutor } from './threshold';
-import { responses, surveys, usedSignatures } from '../../../drizzle/answer-schema';
+import { responses, resultSnapshots, surveys, usedSignatures } from '../../../drizzle/answer-schema';
 import { validateAnswers, validateSurveyConfig } from '../types/survey';
 
 export const POOL_FLUSH_SIZE = 3;
 
-export type SubmissionState = 'stored' | 'pooled' | 'unknown';
+// 'closed' is terminal: the survey is closed, frozen or gone, so the client stops retrying.
+export type SubmissionState = 'stored' | 'pooled' | 'unknown' | 'closed';
 
 type PooledSubmission = { signature: string; answers: Record<string, unknown> };
 
@@ -48,10 +49,24 @@ async function isStored(surveyId: string, signatureHash: string): Promise<boolea
 	return row !== undefined;
 }
 
+async function acceptsAnswers(surveyId: string): Promise<boolean> {
+	const [survey] = await answerDb
+		.select({ status: surveys.status })
+		.from(surveys)
+		.where(eq(surveys.id, surveyId));
+	if (!survey || survey.status !== 'open') return false;
+	const [snapshot] = await answerDb
+		.select({ id: resultSnapshots.id })
+		.from(resultSnapshots)
+		.where(eq(resultSnapshots.surveyId, surveyId));
+	return snapshot === undefined;
+}
+
 export async function submissionState(
 	surveyId: string,
 	signatureHash: string
 ): Promise<SubmissionState> {
+	if (!(await acceptsAnswers(surveyId))) return 'closed';
 	if (pools.get(surveyId)?.has(signatureHash)) return 'pooled';
 	return (await isStored(surveyId, signatureHash)) ? 'stored' : 'unknown';
 }
@@ -71,6 +86,37 @@ function removeFromPool(surveyId: string, bundle: PoolEntry[]): void {
 	if (pool.size === 0) pools.delete(surveyId);
 }
 
+type PoolPartition = { fresh: PoolEntry[]; stale: PoolEntry[] };
+
+// Splits the pool into entries not yet in used_signatures (fresh) and entries already stored (stale).
+async function partitionPool(
+	transaction: AnswerDatabaseExecutor,
+	surveyId: string
+): Promise<PoolPartition> {
+	const bundle = poolEntries(surveyId);
+	if (bundle.length === 0) return { fresh: [], stale: [] };
+	const existing = await transaction
+		.select({ signatureHash: usedSignatures.signatureHash })
+		.from(usedSignatures)
+		.where(inArray(usedSignatures.signatureHash, bundle.map(([signatureHash]) => signatureHash)));
+	const alreadyStored = new Set(existing.map((row) => row.signatureHash));
+	return {
+		fresh: bundle.filter(([signatureHash]) => !alreadyStored.has(signatureHash)),
+		stale: bundle.filter(([signatureHash]) => alreadyStored.has(signatureHash))
+	};
+}
+
+// The freeze counts the 1–2 answers still waiting in memory and never writes them, so no row and
+// no WAL record of a bundle smaller than three ever exists. Read only; the caller discards the
+// pool after its commit.
+export async function freshPooledAnswers(
+	transaction: AnswerDatabaseExecutor,
+	surveyId: string
+): Promise<Record<string, unknown>[]> {
+	const { fresh } = await partitionPool(transaction, surveyId);
+	return fresh.map(([, entry]) => entry.answers);
+}
+
 // Writes the pool's fresh entries (not yet in used_signatures) in one shuffled bundle, but only if
 // there are at least `minimumFresh` of them. Entries found already stored are reported as settled
 // so they can leave the pool. Must run under the survey row lock: only then is "fresh" stable
@@ -80,15 +126,7 @@ async function writeFreshBundle(
 	surveyId: string,
 	minimumFresh: number
 ): Promise<BundleResult> {
-	const bundle = poolEntries(surveyId);
-	if (bundle.length === 0) return { written: 0, settled: [] };
-	const existing = await transaction
-		.select({ signatureHash: usedSignatures.signatureHash })
-		.from(usedSignatures)
-		.where(inArray(usedSignatures.signatureHash, bundle.map(([signatureHash]) => signatureHash)));
-	const alreadyStored = new Set(existing.map((row) => row.signatureHash));
-	const fresh = bundle.filter(([signatureHash]) => !alreadyStored.has(signatureHash));
-	const stale = bundle.filter(([signatureHash]) => alreadyStored.has(signatureHash));
+	const { fresh, stale } = await partitionPool(transaction, surveyId);
 	if (fresh.length < minimumFresh || fresh.length === 0) return { written: 0, settled: stale };
 
 	await transaction.insert(responses).values(
@@ -126,9 +164,10 @@ async function flushInOwnTransaction(
 }
 
 // Explicit flush: writes every fresh entry of a survey in one shuffled bundle, any size, without
-// checking the survey status (a freeze flushes after closing).
-// With a passed transaction (the freeze) it only writes and leaves the pool untouched, because the
-// caller may still roll back; the caller calls discardPool after its own commit.
+// checking the survey status. The freeze does not use it (see freshPooledAnswers): a flush of the
+// remainder would write a bundle smaller than three.
+// With a passed transaction it only writes and leaves the pool untouched, because the caller may
+// still roll back; the caller calls discardPool after its own commit.
 // Without one it takes the survey row lock itself and cleans the pool after its commit.
 export async function flushPool(
 	surveyId: string,
@@ -136,6 +175,33 @@ export async function flushPool(
 ): Promise<number> {
 	if (transaction) return (await writeFreshBundle(transaction, surveyId, 1)).written;
 	return flushInOwnTransaction(surveyId, 1, false);
+}
+
+// Pools under a share lock on the survey row with the status re-checked. The freeze locks the row
+// exclusively, so an entry is either in the pool before the freeze reads it, or this sees 'closed'
+// and the answer is refused; it can never land in the pool after the freeze counted it.
+// Returns the pool size, or null if the entry was already pooled.
+async function poolWhileOpen(
+	transaction: AnswerDatabaseExecutor,
+	surveyId: string,
+	signatureHash: string,
+	entry: PooledSubmission
+): Promise<number | null> {
+	const [locked] = await transaction
+		.select({ status: surveys.status })
+		.from(surveys)
+		.where(eq(surveys.id, surveyId))
+		.for('share');
+	if (!locked) throw new Error('survey not found');
+	if (locked.status !== 'open') throw new Error('survey not open');
+	let pool = pools.get(surveyId);
+	if (pool?.has(signatureHash)) return null;
+	if (!pool) {
+		pool = new Map();
+		pools.set(surveyId, pool);
+	}
+	pool.set(signatureHash, entry);
+	return pool.size;
 }
 
 // Checks, validates and pools one answer; the write happens once enough answers are waiting.
@@ -157,18 +223,12 @@ export async function acceptSubmission(
 	await verifyCredential(surveyId, signature, message);
 
 	if (await isStored(surveyId, signatureHash)) throw new Error('signature already used');
-	let pool = pools.get(surveyId);
-	if (pool?.has(signatureHash)) return 'pooled';
-	if (!pool) {
-		pool = new Map();
-		pools.set(surveyId, pool);
-	}
-	pool.set(signatureHash, {
-		signature: Buffer.from(signature).toString('base64'),
-		answers: validatedAnswers
-	});
+	const entry = { signature: Buffer.from(signature).toString('base64'), answers: validatedAnswers };
+	const poolSize = await answerDb.transaction((transaction) =>
+		poolWhileOpen(transaction, surveyId, signatureHash, entry)
+	);
 
-	if (pool.size < POOL_FLUSH_SIZE) return 'pooled';
+	if (poolSize === null || poolSize < POOL_FLUSH_SIZE) return 'pooled';
 	// Re-checked under the row lock: writes only a full bundle of fresh entries of an open survey.
 	await flushInOwnTransaction(surveyId, POOL_FLUSH_SIZE, true);
 	return submissionState(surveyId, signatureHash);

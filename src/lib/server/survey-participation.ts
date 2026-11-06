@@ -4,6 +4,7 @@ import { identityDb } from './identity-db';
 import { surveys } from '../../../drizzle/answer-schema';
 import { invitations, signingGrants, users } from '../../../drizzle/identity-schema';
 import { validateSurveyConfig, type SurveyConfig } from '../types/survey';
+import type { IdentityTransaction } from './survey-invitation-lock';
 
 export type SurveyParticipation =
 	| { state: 'not-found' }
@@ -18,6 +19,18 @@ export type SurveyParticipation =
 			// Names only, never e-mail addresses: lets participants spot strangers on the list.
 			inviteeNames: string[];
 	  };
+
+// Names only, sorted, never e-mail addresses.
+export async function loadInviteeNames(
+	executor: typeof identityDb | IdentityTransaction,
+	surveyId: string
+): Promise<string[]> {
+	const nameRows = await executor
+		.select({ name: invitations.name })
+		.from(invitations)
+		.where(eq(invitations.surveyId, surveyId));
+	return nameRows.map((row) => row.name).sort((a, b) => a.localeCompare(b, 'de'));
+}
 
 export async function loadSurveyParticipation(
 	surveyId: string,
@@ -48,11 +61,7 @@ export async function loadSurveyParticipation(
 		.from(signingGrants)
 		.where(and(eq(signingGrants.userId, userId), eq(signingGrants.surveyId, surveyId)));
 
-	const nameRows = await identityDb
-		.select({ name: invitations.name })
-		.from(invitations)
-		.where(eq(invitations.surveyId, surveyId));
-	const inviteeNames = nameRows.map((row) => row.name).sort((a, b) => a.localeCompare(b, 'de'));
+	const inviteeNames = await loadInviteeNames(identityDb, surveyId);
 
 	return {
 		state: 'open',

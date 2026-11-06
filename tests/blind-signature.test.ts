@@ -6,11 +6,14 @@ import { identityDb } from '../src/lib/server/identity-db';
 import {
 	blindSign,
 	generateSigningKeyPair,
-	getSurveyPublicKey
+	getSurveyPublicKey,
+	issueBlindSignature
 } from '../src/lib/server/blind-signer';
+import { freezeResults } from '../src/lib/server/aggregator';
+import { loadSurveyParticipation } from '../src/lib/server/survey-participation';
 import { acceptSubmission, flushPool } from '../src/lib/server/mix-pool';
 import { createInvitations, createSurvey, redeemInvitation } from '../src/lib/server/invitations';
-import { responses } from '../drizzle/answer-schema';
+import { responses, surveys } from '../drizzle/answer-schema';
 import { signingGrants } from '../drizzle/identity-schema';
 
 const suite = RSABSSA.SHA384.PSS.Deterministic();
@@ -127,4 +130,34 @@ test('signature from one survey is rejected by another', async () => {
 	await expect(acceptSubmission(second.surveyId, signature, message, {})).rejects.toThrow(
 		'invalid signature'
 	);
+});
+
+test('no signature after a freeze, and no grant is left behind', async () => {
+	const { surveyId, userId, publicKey } = await setup();
+	await answerDb.insert(responses).values(
+		Array.from({ length: 10 }, () => ({ surveyId, blindSignature: crypto.randomUUID(), answers: { q1: 'x' } }))
+	);
+	await freezeResults(surveyId);
+	const blinded = await suite.blind(publicKey, crypto.getRandomValues(new Uint8Array(32)));
+	await expect(blindSign(blinded.blindedMsg, surveyId, userId)).rejects.toThrow('survey not open');
+	const grants = await identityDb.select().from(signingGrants).where(eq(signingGrants.userId, userId));
+	expect(grants).toHaveLength(0);
+});
+
+test('no signature for a closed survey', async () => {
+	const { surveyId, userId, publicKey } = await setup();
+	await answerDb.update(surveys).set({ status: 'closed' }).where(eq(surveys.id, surveyId));
+	const blinded = await suite.blind(publicKey, crypto.getRandomValues(new Uint8Array(32)));
+	await expect(blindSign(blinded.blindedMsg, surveyId, userId)).rejects.toThrow('survey not open');
+});
+
+test('signing returns the invitee names as they are when the list locks', async () => {
+	const { surveyId, userId, publicKey } = await setup();
+	const before = await loadSurveyParticipation(surveyId, userId);
+	expect(before.state === 'open' && before.inviteeNames).toEqual(['Blind']);
+	// Added after the page loaded, before the first signature: the page's list is stale.
+	await createInvitations(surveyId, [{ email: `late-${surveyId}@test.com`, name: 'Anton' }]);
+	const blinded = await suite.blind(publicKey, crypto.getRandomValues(new Uint8Array(32)));
+	const { inviteeNames } = await issueBlindSignature(blinded.blindedMsg, surveyId, userId);
+	expect(inviteeNames).toEqual(['Anton', 'Blind']);
 });

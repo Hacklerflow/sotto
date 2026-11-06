@@ -32,7 +32,25 @@ async function obtainCredential(targetSurveyId: string) {
 	const [invitation] = await createInvitations(targetSurveyId, [
 		{ email: `aggregator-${crypto.randomUUID()}@test.com`, name: 'Aggregator' }
 	]);
-	const { userId } = await redeemInvitation(invitation.token);
+	return signFor(targetSurveyId, invitation.token);
+}
+
+// All invitations first: the first signature locks the invitee list.
+async function obtainCredentials(targetSurveyId: string, count: number) {
+	const invitations = await createInvitations(
+		targetSurveyId,
+		Array.from({ length: count }, (_, index) => ({
+			email: `aggregator-${crypto.randomUUID()}@test.com`,
+			name: `Aggregator ${index}`
+		}))
+	);
+	const credentials = [];
+	for (const invitation of invitations) credentials.push(await signFor(targetSurveyId, invitation.token));
+	return credentials;
+}
+
+async function signFor(targetSurveyId: string, token: string) {
+	const { userId } = await redeemInvitation(token);
 	const publicKey = await crypto.subtle.importKey(
 		'spki',
 		new Uint8Array(Buffer.from((await getSurveyPublicKey(targetSurveyId)) as string, 'base64')),
@@ -78,6 +96,45 @@ test('freeze includes pooled answers', async () => {
 	expect(state).toBe('pooled');
 	const snapshot = await freezeResults(survey.id);
 	expect(snapshot.aggregatedData.responseCount).toBe(10);
+});
+
+// Records every table the freeze inserts into, inside its own transaction.
+function recordInsertedTables(tables: unknown[]) {
+	const originalTransaction = answerDb.transaction.bind(answerDb);
+	return vi.spyOn(answerDb, 'transaction').mockImplementation(((
+		callback: (transaction: unknown) => Promise<unknown>
+	) =>
+		originalTransaction((transaction) => {
+			const originalInsert = transaction.insert.bind(transaction);
+			vi.spyOn(transaction, 'insert').mockImplementation(((table: unknown) => {
+				tables.push(table);
+				return originalInsert(table as typeof responses);
+			}) as never);
+			return callback(transaction);
+		})) as never);
+}
+
+test('freeze counts the pooled remainder without ever writing it as rows', async () => {
+	const survey = await createSurvey('Remainder', config);
+	await insertAnswers(survey.id, plainAnswers(9));
+	for (const credential of await obtainCredentials(survey.id, 2)) {
+		const state = await acceptSubmission(survey.id, credential.signature, credential.message, {
+			channel: 'Online'
+		});
+		expect(state).toBe('pooled');
+	}
+	const insertedTables: unknown[] = [];
+	const spy = recordInsertedTables(insertedTables);
+	try {
+		const snapshot = await freezeResults(survey.id);
+		expect(snapshot.aggregatedData.responseCount).toBe(11);
+	} finally {
+		spy.mockRestore();
+	}
+	expect(insertedTables).toContain(resultSnapshots);
+	expect(insertedTables).not.toContain(responses);
+	expect(insertedTables).not.toContain(usedSignatures);
+	expect(await rowCount(responses, survey.id)).toBe(0);
 });
 
 test('freeze deletes raw answers and used signatures', async () => {

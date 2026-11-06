@@ -18,7 +18,7 @@ import {
 	getSurveyProgress,
 	redeemInvitation
 } from '../src/lib/server/invitations';
-import { responses, surveys } from '../drizzle/answer-schema';
+import { responses, resultSnapshots, surveys } from '../drizzle/answer-schema';
 
 const suite = RSABSSA.SHA384.PSS.Deterministic();
 
@@ -219,4 +219,19 @@ test('threshold flush writes nothing for a survey that is no longer open', async
 		acceptSubmission(surveyId, credentials[2].signature, credentials[2].message, { q1: 'a' })
 	).rejects.toThrow('survey not open');
 	expect(await storedCount(surveyId)).toBe(0);
+});
+
+test('status is terminal "closed" once the survey is closed, frozen or gone', async () => {
+	const { surveyId, credentials } = await setup(1);
+	const [credential] = credentials;
+	await acceptSubmission(surveyId, credential.signature, credential.message, { q1: 'a' });
+	await answerDb.update(surveys).set({ status: 'closed' }).where(eq(surveys.id, surveyId));
+	expect(await submissionState(surveyId, hashOf(credential.signature))).toBe('closed');
+	expect(await submissionState(crypto.randomUUID(), hashOf(credential.signature))).toBe('closed');
+	// A snapshot alone counts as frozen, whatever the status says.
+	await answerDb.update(surveys).set({ status: 'open' }).where(eq(surveys.id, surveyId));
+	await answerDb
+		.insert(resultSnapshots)
+		.values({ surveyId, data: { responseCount: 10, epsilon: 2, dimensions: [], categories: [] } });
+	expect(await submissionState(surveyId, hashOf(credential.signature))).toBe('closed');
 });

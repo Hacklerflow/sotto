@@ -1,17 +1,20 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { requestBlindSignature } from '../client/blind-requester';
+	import { requestBlindSignature, type SignedCredential } from '../client/blind-requester';
 	import type { SurveyConfig } from '../types/survey';
 	import QuestionInput, { type AnswerValue } from './QuestionInput.svelte';
 
 	let {
 		config,
 		surveyId,
-		onsubmit = () => {}
+		onsubmit = () => {},
+		oninviteenames = () => {}
 	}: {
 		config: SurveyConfig;
 		surveyId?: string;
 		onsubmit?: (answers: Record<string, unknown>) => void;
+		// The authoritative invitee list, delivered with the first signature.
+		oninviteenames?: (names: string[]) => void;
 	} = $props();
 
 	// The config is fixed for the lifetime of the form, so the initial value is intended.
@@ -24,8 +27,12 @@
 	// Signing happens when the survey opens, not at submit, so the signing time says nothing about
 	// when this person answered. A failure is retried by the submission flow.
 	onMount(() => {
-		if (surveyId) void requestBlindSignature(surveyId).catch(() => {});
+		if (surveyId) void requestBlindSignature(surveyId).then(reportInviteeNames).catch(() => {});
 	});
+
+	function reportInviteeNames(credential: SignedCredential): void {
+		if (credential.inviteeNames) oninviteenames(credential.inviteeNames);
+	}
 
 	const answeredCount = $derived(
 		config.questions.filter((question) => values[question.id] != null).length

@@ -20,6 +20,8 @@ export const POST: RequestHandler = async ({ request, params }) => {
 		snapshot = await freezeResults(params.id);
 	} catch (caught) {
 		if (caught instanceof AlreadyFrozenError) {
+			// Idempotent: a retry completes a grant cleanup that failed after the first freeze.
+			await removeSigningGrantsAfterFreeze(params.id);
 			return json({ error: 'Survey already frozen' }, { status: 409 });
 		}
 		if (caught instanceof Error && caught.message === 'survey not found') {

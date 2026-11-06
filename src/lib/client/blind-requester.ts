@@ -8,7 +8,23 @@ const suite = RSABSSA.SHA384.PSS.Deterministic();
 
 export type BlindCredential = { signature: Uint8Array; message: Uint8Array };
 
-export type SubmissionState = 'stored' | 'pooled' | 'unknown';
+// The invitee names come only with a fresh signature: the list the server held when it locked.
+export type SignedCredential = BlindCredential & { inviteeNames?: string[] };
+
+export type SubmissionState = 'stored' | 'pooled' | 'unknown' | 'closed';
+
+// The server refused the answers for good (already used, survey not open, invalid answers);
+// sending them again cannot succeed.
+const DEFINITIVE_REJECTION_STATUSES = [400, 409];
+
+export class SubmissionRejectedError extends Error {
+	constructor(
+		readonly status: number,
+		message: string
+	) {
+		super(message);
+	}
+}
 
 type PendingSubmission = {
 	signature: Uint8Array;
@@ -19,7 +35,7 @@ type PendingSubmission = {
 // Also kept in memory so a browser without usable localStorage still works within the page
 // lifetime: the signature is issued once per user and cannot be requested again.
 const credentialsInMemory = new Map<string, BlindCredential>();
-const signingInFlight = new Map<string, Promise<BlindCredential>>();
+const signingInFlight = new Map<string, Promise<SignedCredential>>();
 
 function credentialKey(surveyId: string): string {
 	return `sotto-credential-${surveyId}`;
@@ -112,6 +128,12 @@ function clearPending(surveyId: string): void {
 	}
 }
 
+// Nothing is left to retry: the copy and the credential would only identify a finished answer.
+function settleSubmission(surveyId: string): void {
+	clearPending(surveyId);
+	clearCredential(surveyId);
+}
+
 export function hasPendingSubmission(surveyId: string): boolean {
 	return loadPending(surveyId) !== null;
 }
@@ -145,7 +167,7 @@ async function fetchPublicKey(surveyId: string): Promise<CryptoKey> {
 
 // Concurrent callers (survey form on mount, submission flow) share one request, because a second
 // request would be refused as 'already signed'.
-export function requestBlindSignature(surveyId: string): Promise<BlindCredential> {
+export function requestBlindSignature(surveyId: string): Promise<SignedCredential> {
 	const existing = loadCredential(surveyId);
 	if (existing) return Promise.resolve(existing);
 	const running = signingInFlight.get(surveyId);
@@ -155,7 +177,7 @@ export function requestBlindSignature(surveyId: string): Promise<BlindCredential
 	return request;
 }
 
-async function signBlindly(surveyId: string): Promise<BlindCredential> {
+async function signBlindly(surveyId: string): Promise<SignedCredential> {
 
 	const publicKey = await fetchPublicKey(surveyId);
 	const message = crypto.getRandomValues(new Uint8Array(MESSAGE_LENGTH_BYTES));
@@ -169,12 +191,15 @@ async function signBlindly(surveyId: string): Promise<BlindCredential> {
 		body: JSON.stringify({ surveyId, blindedMessage: bytesToBase64(blindedMsg) })
 	});
 	if (!response.ok) throw new Error(await response.text());
-	const { blindSignature } = (await response.json()) as { blindSignature: string };
+	const { blindSignature, inviteeNames } = (await response.json()) as {
+		blindSignature: string;
+		inviteeNames?: string[];
+	};
 
 	const signature = await suite.finalize(publicKey, message, base64ToBytes(blindSignature), inv);
 	const credential = { signature, message };
 	saveCredential(surveyId, credential);
-	return credential;
+	return { ...credential, inviteeNames };
 }
 
 export async function submitAnonymous(
@@ -213,9 +238,9 @@ async function postSubmission(
 			answers
 		})
 	});
-	if (!response.ok) throw new Error(await response.text());
+	if (!response.ok) throw new SubmissionRejectedError(response.status, await response.text());
 	const { state } = (await response.json()) as { state: SubmissionState };
-	if (state === 'stored') clearPending(surveyId);
+	if (state === 'stored') settleSubmission(surveyId);
 	return state;
 }
 
@@ -235,7 +260,8 @@ async function fetchSubmissionState(
 }
 
 // Called once when the survey or results page loads: asks whether a pending submission was stored,
-// resubmits it if the server lost it, and drops the local copy once it is stored.
+// resubmits it if the server lost it, and drops the local copy once it is stored, the survey is
+// closed, or a resubmission is refused for good.
 export async function resumePendingSubmission(surveyId: string): Promise<void> {
 	const pending = loadPending(surveyId);
 	if (!pending) return;
@@ -244,11 +270,17 @@ export async function resumePendingSubmission(surveyId: string): Promise<void> {
 		// matched to it by time.
 		await waitRandomDelay();
 		const state = await fetchSubmissionState(surveyId, pending.signature);
-		if (state === 'stored') clearPending(surveyId);
+		if (state === 'stored' || state === 'closed') settleSubmission(surveyId);
 		else if (state === 'unknown') {
 			await postSubmission(surveyId, pending.signature, pending.message, pending.answers);
 		}
-	} catch {
-		// Offline or survey gone: keep the pending copy and try again on the next visit.
+	} catch (cause) {
+		if (
+			cause instanceof SubmissionRejectedError &&
+			DEFINITIVE_REJECTION_STATUSES.includes(cause.status)
+		) {
+			settleSubmission(surveyId);
+		}
+		// Otherwise offline or a server error: keep the pending copy and try again on the next visit.
 	}
 }

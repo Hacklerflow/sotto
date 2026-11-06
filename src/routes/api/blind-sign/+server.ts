@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getSession } from '../../../lib/server/auth';
-import { blindSign } from '../../../lib/server/blind-signer';
+import { issueBlindSignature } from '../../../lib/server/blind-signer';
 import { base64ToBytes, bytesToBase64 } from '../../../lib/encoding';
 import { checkRateLimit } from '../../../lib/server/rate-limit';
 
@@ -33,12 +33,13 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	if (blinded.length !== BLINDED_MESSAGE_LENGTH_BYTES) error(400, 'invalid blindedMessage length');
 
 	try {
-		const signature = await blindSign(blinded, surveyId, session.userId);
-		return json({ blindSignature: bytesToBase64(signature) });
+		const { signature, inviteeNames } = await issueBlindSignature(blinded, surveyId, session.userId);
+		return json({ blindSignature: bytesToBase64(signature), inviteeNames });
 	} catch (caught) {
 		const message = caught instanceof Error ? caught.message : '';
 		if (message === 'already signed') error(409, 'already signed');
 		if (message === 'not eligible') error(403, 'not eligible');
+		if (message === 'survey not open') error(409, 'survey not open');
 		if (message === 'survey not found') error(404, 'survey not found');
 		error(500, 'signing failed');
 	}

@@ -110,9 +110,13 @@ export async function getInvitationInfo(token: string): Promise<InvitationInfo> 
 	return { status: 'known', surveyId: existing.surveyId, surveyTitle: survey?.title ?? null };
 }
 
-// Called after a freeze: who opened the survey must not outlive it.
+// Called after a freeze: who opened the survey must not outlive it. Takes the advisory lock so a
+// grant whose signing checked the status just before the freeze committed is deleted as well.
 export async function deleteSigningGrants(surveyId: string): Promise<void> {
-	await identityDb.delete(signingGrants).where(eq(signingGrants.surveyId, surveyId));
+	await identityDb.transaction(async (transaction) => {
+		await lockSurveyInvitations(transaction, surveyId);
+		await transaction.delete(signingGrants).where(eq(signingGrants.surveyId, surveyId));
+	});
 }
 
 export async function getInvitationStatus(token: string): Promise<InvitationStatus> {

@@ -72,14 +72,35 @@ test('endpoint maps threshold failure to 409', async () => {
 test('a failing grant cleanup keeps the freeze successful and logs no identity', async () => {
 	const survey = await createSurvey('Cleanup', config);
 	await insertAnswers(survey.id, plainAnswers(12));
-	const spy = vi.spyOn(identityDb, 'delete').mockRejectedValue(new Error('boom@secret.example'));
+	// The grant cleanup runs in an identity transaction (it takes the invitation lock).
+	const spy = vi.spyOn(identityDb, 'transaction').mockRejectedValue(new Error('boom@secret.example'));
 	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
 	try {
 		const response = await callFreeze(survey.id);
 		expect(response.status).toBe(200);
+		expect(log).toHaveBeenCalled();
 		expect(JSON.stringify(log.mock.calls)).not.toContain('secret.example');
 	} finally {
 		spy.mockRestore();
 		log.mockRestore();
 	}
+});
+
+test('a retried freeze completes a grant cleanup that failed the first time', async () => {
+	const survey = await createSurvey('Retry', config);
+	await insertAnswers(survey.id, plainAnswers(9));
+	await signAndPool(survey.id);
+	const grants = () => identityDb.select().from(signingGrants).where(eq(signingGrants.surveyId, survey.id));
+	const spy = vi.spyOn(identityDb, 'transaction').mockRejectedValueOnce(new Error('cleanup down'));
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	try {
+		expect((await callFreeze(survey.id)).status).toBe(200);
+	} finally {
+		spy.mockRestore();
+		log.mockRestore();
+	}
+	expect(await grants()).toHaveLength(1);
+	const retry = await callFreeze(survey.id);
+	expect(retry.status).toBe(409);
+	expect(await grants()).toHaveLength(0);
 });

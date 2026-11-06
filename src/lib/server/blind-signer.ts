@@ -3,14 +3,15 @@ import { and, eq } from 'drizzle-orm';
 import { RSABSSA } from '@cloudflare/blindrsa-ts';
 import { answerDb } from './answer-db';
 import { identityDb } from './identity-db';
-import { lockSurveyInvitations } from './survey-invitation-lock';
+import { lockSurveyInvitations, type IdentityTransaction } from './survey-invitation-lock';
+import { loadInviteeNames } from './survey-participation';
 import {
 	invitations,
 	signingGrants,
 	surveySigningKeys,
 	users
 } from '../../../drizzle/identity-schema';
-import { surveyPublicKeys } from '../../../drizzle/answer-schema';
+import { surveyPublicKeys, surveys } from '../../../drizzle/answer-schema';
 
 const MODULUS_LENGTH_BITS = 2048;
 const PUBLIC_EXPONENT = new Uint8Array([0x01, 0x00, 0x01]);
@@ -85,6 +86,32 @@ async function isEligible(userId: string, surveyId: string): Promise<boolean> {
 	return row !== undefined;
 }
 
+export type IssuedSignature = { signature: Uint8Array; inviteeNames: string[] };
+
+// Runs under the per-survey advisory lock, which the post-freeze grant cleanup takes as well: either
+// the freeze has committed and this sees 'closed', or the grant is inserted before the cleanup runs
+// and is deleted by it. The names read here are final, because the grant locks the invitee list.
+async function insertGrantWhileOpen(
+	transaction: IdentityTransaction,
+	surveyId: string,
+	userId: string
+): Promise<string[] | null> {
+	await lockSurveyInvitations(transaction, surveyId);
+	const [survey] = await answerDb
+		.select({ status: surveys.status, thresholdMet: surveys.thresholdMet })
+		.from(surveys)
+		.where(eq(surveys.id, surveyId));
+	if (!survey) throw new Error('survey not found');
+	if (survey.status !== 'open' || survey.thresholdMet) throw new Error('survey not open');
+	const [inserted] = await transaction
+		.insert(signingGrants)
+		.values({ userId, surveyId })
+		.onConflictDoNothing()
+		.returning();
+	if (!inserted) return null;
+	return loadInviteeNames(transaction, surveyId);
+}
+
 // Signs a blinded message. The server never sees the message content; it only records that this
 // user has been granted one signature for this survey.
 export async function blindSign(
@@ -92,6 +119,16 @@ export async function blindSign(
 	surveyId: string,
 	userId: string
 ): Promise<Uint8Array> {
+	return (await issueBlindSignature(blindedMessage, surveyId, userId)).signature;
+}
+
+// Like blindSign, plus the authoritative invitee list at the moment the list locked: the list the
+// page showed may predate invitations added just before this first signature.
+export async function issueBlindSignature(
+	blindedMessage: Uint8Array,
+	surveyId: string,
+	userId: string
+): Promise<IssuedSignature> {
 	const [keyRow] = await identityDb
 		.select()
 		.from(surveySigningKeys)
@@ -99,19 +136,14 @@ export async function blindSign(
 	if (!keyRow) throw new Error('survey not found');
 	if (!(await isEligible(userId, surveyId))) throw new Error('not eligible');
 
-	const grant = await identityDb.transaction(async (transaction) => {
-		await lockSurveyInvitations(transaction, surveyId);
-		const [inserted] = await transaction
-			.insert(signingGrants)
-			.values({ userId, surveyId })
-			.onConflictDoNothing()
-			.returning();
-		return inserted;
-	});
-	if (!grant) throw new Error('already signed');
+	const inviteeNames = await identityDb.transaction((transaction) =>
+		insertGrantWhileOpen(transaction, surveyId, userId)
+	);
+	if (!inviteeNames) throw new Error('already signed');
 
 	try {
-		return await suite.blindSign(await importPrivateKey(keyRow.privateKey), blindedMessage);
+		const signature = await suite.blindSign(await importPrivateKey(keyRow.privateKey), blindedMessage);
+		return { signature, inviteeNames };
 	} catch (error) {
 		// Signing failed before anything was released, so the user may retry.
 		await identityDb

@@ -11,7 +11,7 @@ import {
 	noiseRateNumerator,
 	plusMinusFor
 } from '../noise-budget';
-import { discardPool, flushPool } from './mix-pool';
+import { discardPool, freshPooledAnswers } from './mix-pool';
 import { loadSurveyForAggregation, MINIMUM_RESPONSES } from './threshold';
 
 export type AggregatedPoint = {
@@ -261,14 +261,18 @@ function errorCode(error: unknown): string {
 	return '';
 }
 
-// Runs outside any transaction (VACUUM cannot run inside one). A failure leaves the freeze valid;
-// the log line names only the step and the SQL state, never answer data.
-async function reclaimDeletedAnswers(surveyId: string): Promise<void> {
+// Runs outside any transaction (VACUUM cannot run inside one), after a freeze and after deleting a
+// survey. A failure leaves the committed change valid; the log line names only the occasion, the
+// step and the SQL state, never answer data.
+export async function reclaimDeletedAnswers(
+	surveyId: string,
+	occasion: 'freeze' | 'delete'
+): Promise<void> {
 	for (const step of RECLAIM_STEPS) {
 		try {
 			await answerDb.execute(step.statement);
 		} catch (error) {
-			console.error(`freeze cleanup for survey ${surveyId}: ${step.name} failed${errorCode(error)}`);
+			console.error(`${occasion} cleanup for survey ${surveyId}: ${step.name} failed${errorCode(error)}`);
 		}
 	}
 }
@@ -276,8 +280,9 @@ async function reclaimDeletedAnswers(surveyId: string): Promise<void> {
 // One snapshot per survey, and freezing closes the survey, so two snapshots at n and n+1
 // responses can never be diffed to recover a single answer. The status update runs first and
 // takes the survey row lock, serializing concurrent freezes and threshold flushes; any throw
-// rolls everything back and leaves the pool untouched. Noise is drawn here once and stored;
-// raw answers and used signatures go in the same transaction.
+// rolls everything back and leaves the pool untouched. The pooled remainder is counted in memory
+// and never written. Noise is drawn here once and stored; raw answers and used signatures go in
+// the same transaction.
 export async function freezeResults(surveyId: string): Promise<ResultSnapshot> {
 	const snapshot = await answerDb.transaction(async (transaction) => {
 		const closed = await transaction
@@ -291,8 +296,9 @@ export async function freezeResults(surveyId: string): Promise<ResultSnapshot> {
 			.from(resultSnapshots)
 			.where(eq(resultSnapshots.surveyId, surveyId));
 		if (existing.length > 0) throw new AlreadyFrozenError();
-		await flushPool(surveyId, transaction);
-		const { config, answers } = await loadSurveyForAggregation(surveyId, transaction);
+		const { config, answers: storedAnswers } = await loadSurveyForAggregation(surveyId, transaction);
+		const pooledAnswers = (await freshPooledAnswers(transaction, surveyId)) as Answers[];
+		const answers = [...storedAnswers, ...pooledAnswers];
 		if (answers.length < MINIMUM_RESPONSES) throw new Error('anonymity threshold not met');
 		const aggregatedData = aggregate(config, answers);
 		const [row] = await transaction
@@ -310,6 +316,6 @@ export async function freezeResults(surveyId: string): Promise<ResultSnapshot> {
 		};
 	});
 	discardPool(surveyId);
-	await reclaimDeletedAnswers(surveyId);
+	await reclaimDeletedAnswers(surveyId, 'freeze');
 	return snapshot;
 }

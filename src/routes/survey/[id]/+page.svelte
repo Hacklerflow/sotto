@@ -10,6 +10,10 @@
 
 	let answers = $state<Record<string, unknown> | null>(null);
 	const participation = $derived(data.participation);
+	// Replaced by the list the server returns with the first signature: the loaded list can miss
+	// invitations added between page load and signing.
+	// svelte-ignore state_referenced_locally
+	let inviteeNames = $state(data.participation.state === 'open' ? data.participation.inviteeNames : []);
 
 	onMount(() => {
 		void resumePendingSubmission(data.surveyId);
@@ -57,7 +61,7 @@
 			<section class="invitees">
 				<h2>Eingeladen sind</h2>
 				<ul>
-					{#each participation.inviteeNames as inviteeName}
+					{#each inviteeNames as inviteeName}
 						<li>{inviteeName}</li>
 					{/each}
 				</ul>
@@ -70,6 +74,7 @@
 				config={participation.config}
 				surveyId={data.surveyId}
 				onsubmit={(submitted) => (answers = submitted)}
+				oninviteenames={(names) => (inviteeNames = names)}
 			/>
 		</main>
 	{/if}
