@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from 'vitest';
 import type { Cookies } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { answerDb } from '../src/lib/server/answer-db';
 import { identityDb } from '../src/lib/server/identity-db';
 import {
@@ -52,6 +52,27 @@ test('createSession sets a hardened cookie and stores only a hash', async () => 
 	const rows = await identityDb.select().from(sessions).where(eq(sessions.userId, userId));
 	expect(rows).toHaveLength(1);
 	expect(rows[0].tokenHash).not.toBe(store.get(SESSION_COOKIE));
+});
+
+test('session expiry has day resolution', async () => {
+	const userId = await createUser();
+	await createSession(userId, fakeCookies().cookies);
+	const [row] = await identityDb.select().from(sessions).where(eq(sessions.userId, userId));
+	const expiresAt = row.expiresAt;
+	expect(expiresAt.getUTCHours()).toBe(0);
+	expect(expiresAt.getUTCMinutes()).toBe(0);
+	expect(expiresAt.getUTCSeconds()).toBe(0);
+	expect(expiresAt.getUTCMilliseconds()).toBe(0);
+	const days = (expiresAt.getTime() - Date.now()) / 86_400_000;
+	expect(days).toBeGreaterThan(7);
+	expect(days).toBeLessThanOrEqual(8);
+});
+
+test('users table has no created_at column', async () => {
+	const result = await identityDb.execute(
+		sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'created_at'`
+	);
+	expect(result.length).toBe(0);
 });
 
 test('getSession returns the user for a valid cookie', async () => {

@@ -2,8 +2,7 @@ import { boolean, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-
 
 export const users = pgTable('users', {
 	id: uuid('id').primaryKey().defaultRandom(),
-	email: text('email').notNull().unique(),
-	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	email: text('email').notNull().unique()
 });
 
 // surveyId deliberately has no foreign key: surveys live in the separate Answer-DB.

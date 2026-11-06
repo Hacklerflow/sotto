@@ -5,7 +5,8 @@ import { identityDb } from './identity-db';
 import { sessions, users } from '../../../drizzle/identity-schema';
 
 export const SESSION_COOKIE = 'sotto_session';
-const SESSION_LIFETIME_S = 60 * 60 * 24 * 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SESSION_LIFETIME_DAYS = 8;
 
 export type Session = { userId: string; email: string };
 
@@ -13,16 +14,22 @@ function hashToken(token: string): string {
 	return createHash('sha256').update(token).digest('hex');
 }
 
+// Midnight UTC, so the stored expiry cannot be matched against an exact login time.
+function sessionExpiry(): Date {
+	const startOfToday = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+	return new Date(startOfToday + SESSION_LIFETIME_DAYS * DAY_MS);
+}
+
 export async function createSession(userId: string, cookies: Cookies): Promise<void> {
 	const token = randomBytes(32).toString('hex');
-	const expiresAt = new Date(Date.now() + SESSION_LIFETIME_S * 1000);
+	const expiresAt = sessionExpiry();
 	await identityDb.insert(sessions).values({ userId, tokenHash: hashToken(token), expiresAt });
 	cookies.set(SESSION_COOKIE, token, {
 		path: '/',
 		httpOnly: true,
 		secure: true,
 		sameSite: 'strict',
-		maxAge: SESSION_LIFETIME_S
+		maxAge: Math.floor((expiresAt.getTime() - Date.now()) / 1000)
 	});
 }
 

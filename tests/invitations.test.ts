@@ -5,10 +5,12 @@ import { identityDb } from '../src/lib/server/identity-db';
 import {
 	createInvitations,
 	createSurvey,
+	deleteSigningGrants,
+	getInvitationInfo,
 	getSurveyProgress,
 	redeemInvitation
 } from '../src/lib/server/invitations';
-import { surveyCreators } from '../drizzle/identity-schema';
+import { signingGrants, surveyCreators, users } from '../drizzle/identity-schema';
 import { responses, surveys } from '../drizzle/answer-schema';
 import type { SurveyConfig } from '../src/lib/types/survey';
 
@@ -86,4 +88,31 @@ test('getSurveyProgress counts invitations and responses separately', async () =
 		.insert(responses)
 		.values({ surveyId: survey.id, blindSignature: 'sig', answers: {} });
 	expect(await getSurveyProgress(survey.id)).toEqual({ invited: 3, responded: 1 });
+});
+
+test('invite load does not reveal redemption', async () => {
+	const survey = await createSurvey('Oracle', defaultConfig);
+	const [invite] = await createInvitations(survey.id, [`oracle-${survey.id}@test.com`]);
+	const before = await getInvitationInfo(invite.token);
+	await redeemInvitation(invite.token);
+	const after = await getInvitationInfo(invite.token);
+	expect(after).toEqual(before);
+	expect(after).toEqual({ status: 'known', surveyId: survey.id, surveyTitle: 'Oracle' });
+	expect((await getInvitationInfo('nope')).status).toBe('unknown');
+});
+
+test('freeze removes signing grants', async () => {
+	const survey = await createSurvey('Grants', defaultConfig);
+	const other = await createSurvey('Other grants', defaultConfig);
+	const [user] = await identityDb
+		.insert(users)
+		.values({ email: `grants-${survey.id}@test.com` })
+		.returning();
+	await identityDb.insert(signingGrants).values([
+		{ userId: user.id, surveyId: survey.id },
+		{ userId: user.id, surveyId: other.id }
+	]);
+	await deleteSigningGrants(survey.id);
+	const remaining = await identityDb.select().from(signingGrants).where(eq(signingGrants.userId, user.id));
+	expect(remaining.map((row) => row.surveyId)).toEqual([other.id]);
 });

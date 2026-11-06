@@ -18,8 +18,6 @@ function toUserMessage(cause: unknown): string {
 export const load: PageServerLoad = async ({ params }) => {
 	try {
 		const info = await getInvitationInfo(params.token);
-		if (info.status === 'redeemed')
-			return { valid: false, error: MESSAGE_ALREADY_REDEEMED, surveyTitle: info.surveyTitle };
 		if (info.status === 'unknown')
 			return { valid: false, error: MESSAGE_INVALID, surveyTitle: null };
 		return { valid: true, error: null, surveyTitle: info.surveyTitle };

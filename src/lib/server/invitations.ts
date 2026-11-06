@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { count, eq, sql } from 'drizzle-orm';
 import { answerDb } from './answer-db';
 import { identityDb } from './identity-db';
-import { invitations, surveyCreators, surveySigningKeys, users } from '../../../drizzle/identity-schema';
+import { invitations, signingGrants, surveyCreators, surveySigningKeys, users } from '../../../drizzle/identity-schema';
 import { responses, surveyPublicKeys, surveys } from '../../../drizzle/answer-schema';
 import { generateSurveyKeyMaterial } from './blind-signer';
 import type { Survey, SurveyConfig } from '../types/survey';
@@ -52,7 +52,9 @@ export async function createInvitations(surveyId: string, emails: string[]): Pro
 		.returning();
 }
 
-export type InvitationStatus = 'valid' | 'redeemed' | 'unknown';
+// No 'redeemed' state: the admin holds every token, so the public page must not tell whether
+// one was already used. That distinction only surfaces when redeeming.
+export type InvitationStatus = 'known' | 'unknown';
 
 export interface InvitationInfo {
 	status: InvitationStatus;
@@ -62,13 +64,17 @@ export interface InvitationInfo {
 
 export async function getInvitationInfo(token: string): Promise<InvitationInfo> {
 	const [existing] = await identityDb
-		.select({ redeemed: invitations.redeemed, surveyId: invitations.surveyId })
+		.select({ surveyId: invitations.surveyId })
 		.from(invitations)
 		.where(eq(invitations.token, token));
 	if (!existing) return { status: 'unknown', surveyId: null, surveyTitle: null };
-	const status: InvitationStatus = existing.redeemed ? 'redeemed' : 'valid';
 	const survey = await getSurveyById(existing.surveyId);
-	return { status, surveyId: existing.surveyId, surveyTitle: survey?.title ?? null };
+	return { status: 'known', surveyId: existing.surveyId, surveyTitle: survey?.title ?? null };
+}
+
+// Called after a freeze: who opened the survey must not outlive it.
+export async function deleteSigningGrants(surveyId: string): Promise<void> {
+	await identityDb.delete(signingGrants).where(eq(signingGrants.surveyId, surveyId));
 }
 
 export async function getInvitationStatus(token: string): Promise<InvitationStatus> {
