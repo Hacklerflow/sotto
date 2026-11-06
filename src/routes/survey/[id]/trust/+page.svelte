@@ -50,11 +50,14 @@
 		</p>
 		<ul class="promise">
 			<li>Veröffentlicht werden nur verrauschte Zahlen. Unter jeder Ansicht steht die Unschärfe.</li>
-			<li>Antworten werden während der Umfrage nur in Bündeln von mindestens 3 gespeichert.</li>
+			<li>Antworten werden während der Umfrage nur in Bündeln von mindestens 3 in der Antwort-Datenbank gespeichert.</li>
 			<li>Nach dem Einfrieren gibt es keine Rohantworten mehr, nur noch die veröffentlichten Ergebnisse und die Teilnehmerzahl.</li>
 			<li>Die eingeladenen Namen sind für alle Teilnehmenden vor dem Antworten sichtbar.</li>
 			<li>
-				Nicht geschützt: ein Betreiber, der den ausgelieferten Code verändert oder den
+				Nicht geschützt: Während die Umfrage läuft, liegen die Antworten ohne Namen, aber unverrauscht in der Datenbank. Wer Zugriff auf die Datenbank hat und Merkmale einer Person kennt, kann deren Antwort erkennen. Nach dem Einfrieren sind sie gelöscht.
+			</li>
+			<li>
+				Ebenfalls nicht geschützt: ein Betreiber, der den ausgelieferten Code verändert oder den
 				Arbeitsspeicher des Servers live mitschneidet, und Eingeladene, die sich mit dem Ersteller absprechen.
 			</li>
 		</ul>

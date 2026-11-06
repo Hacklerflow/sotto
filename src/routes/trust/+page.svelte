@@ -78,7 +78,7 @@
 					</svg>
 				</div>
 				<h3>Rauschen statt exakter Zahlen</h3>
-				<p>Wer nachträglich Datenbanken, Protokolle, die Admin-Oberfläche oder die veröffentlichten Ergebnisse einsieht, kann einer Person nicht mehr zuordnen, als das Rauschen erlaubt. Formal gilt ε-Differential-Privacy pro Umfrage, mit offen angegebenem ε.</p>
+				<p>Wer nach dem Einfrieren Datenbanken, Protokolle, die Admin-Oberfläche oder die veröffentlichten Ergebnisse einsieht, kann einer Person nicht mehr zuordnen, als das Rauschen erlaubt. Formal gilt ε-Differential-Privacy pro Umfrage, mit offen angegebenem ε.</p>
 			</div>
 			<div class="guarantee-card">
 				<div class="guarantee-icon">
@@ -109,6 +109,11 @@
 
 	<section class="limits">
 		<h2>Was nicht geschützt ist</h2>
+		<p>
+			Während die Umfrage läuft, liegen die Antworten ohne Namen, aber unverrauscht in der
+			Datenbank. Wer Zugriff auf die Datenbank hat und Merkmale einer Person kennt, kann deren
+			Antwort erkennen. Nach dem Einfrieren sind sie gelöscht.
+		</p>
 		<p>
 			Nicht geschützt ist ein Betreiber, der den ausgelieferten Code verändert oder den
 			Arbeitsspeicher des Servers live mitschneidet. Dagegen helfen nur der Abgleich des

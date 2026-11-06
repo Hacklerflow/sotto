@@ -17,8 +17,8 @@
 		void resumePendingSubmission(data.surveyId);
 	});
 
-	function noiseCaption(plusMinus: number): string {
-		return `Werte bewusst verrauscht: ± ${plusMinus} (in 9 von 10 Fällen)`;
+	function noiseCaption(plusMinus: number, subject = 'Werte'): string {
+		return `${subject} bewusst verrauscht: ± ${plusMinus} (in 9 von 10 Fällen)`;
 	}
 
 	function questionText(questions: { id: string; text: string }[], id: string): string {
@@ -43,8 +43,9 @@
 				</div>
 				<p class="progress-label">{results.responseCount} von {results.requiredCount} Antworten</p>
 				<p class="waiting-hint">
-					Ergebnisse erscheinen erst, wenn genug Personen teilgenommen haben,
-					damit sich niemand herauslesen lässt.
+					Ergebnisse erscheinen erst, wenn mindestens {results.requiredCount} Personen geantwortet
+					haben und die Umfrage eingefroren ist. Veröffentlicht werden dann nur bewusst verrauschte
+					Zahlen.
 				</p>
 			</div>
 		{/if}
@@ -84,10 +85,15 @@
 					{:else}
 						<BarChart data={dimension} config={dimensionConfig} />
 					{/if}
-					<p class="caption">{noiseCaption(dimension.plusMinus)}</p>
 					{#if dimension.chartType === 'bubble'}
+						<p class="caption">{noiseCaption(dimension.plusMinus, 'Anzahlen')}</p>
 						<p class="caption">Personen mit Angabe zu allen drei Fragen</p>
-						<p class="caption">Mittelwerte bewusst verrauscht.</p>
+						<p class="caption">
+							Die Größen (Mittelwerte) sind ebenfalls verrauscht, ohne eigene ±-Angabe; das ± gilt
+							nur für die Anzahlen.
+						</p>
+					{:else}
+						<p class="caption">{noiseCaption(dimension.plusMinus)}</p>
 					{/if}
 				</section>
 			{/if}

@@ -117,7 +117,8 @@ test('results show the noise interval per view', () => {
 	const { getByText, getAllByText, queryByText } = render(ResultsPage, {
 		props: resultsProps(resultsData)
 	});
-	expect(getAllByText('Werte bewusst verrauscht: ± 3 (in 9 von 10 Fällen)').length).toBe(1);
+	// The bubble's ± applies to its counts only (its means carry no stated ±).
+	expect(getAllByText('Anzahlen bewusst verrauscht: ± 3 (in 9 von 10 Fällen)').length).toBe(1);
 	expect(getAllByText('Werte bewusst verrauscht: ± 2 (in 9 von 10 Fällen)').length).toBe(1);
 	expect(getByText('17')).toBeTruthy();
 	expect(queryByText(/ausgeblendet/)).toBeNull();
@@ -126,7 +127,11 @@ test('results show the noise interval per view', () => {
 test('bubble view states its population and that means are noisy', () => {
 	const { getByText } = render(ResultsPage, { props: resultsProps(resultsData) });
 	expect(getByText('Personen mit Angabe zu allen drei Fragen')).toBeTruthy();
-	expect(getByText('Mittelwerte bewusst verrauscht.')).toBeTruthy();
+	expect(
+		getByText(
+			'Die Größen (Mittelwerte) sind ebenfalls verrauscht, ohne eigene ±-Angabe; das ± gilt nur für die Anzahlen.'
+		)
+	).toBeTruthy();
 });
 
 test('bubble sizes are labelled as approximate', () => {

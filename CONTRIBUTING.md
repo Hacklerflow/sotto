@@ -29,7 +29,7 @@ The dev databases default to `localhost:5433` (identity) and `localhost:5434` (a
 
 ## Security
 
-If you find a security vulnerability, please report it privately instead of opening a public issue. The cryptographic guarantees (blind signatures, database separation, k-anonymity) are core to the project — changes that weaken them will not be merged.
+If you find a security vulnerability, please report it privately instead of opening a public issue. The anonymity guarantees (blind signatures, database separation, pooled writes, differential privacy) are core to the project — changes that weaken them will not be merged.
 
 ## License
 

@@ -56,7 +56,10 @@
 			<header class="survey-header">
 				<p class="logo-small">sotto</p>
 				<h1>{participation.title}</h1>
-				<p class="anonymous-hint">Deine Antworten werden kryptografisch anonymisiert.</p>
+				<p class="anonymous-hint">
+					Deine Antwort wird ohne Bezug zu deiner Anmeldung übermittelt. Veröffentlicht werden nur
+					bewusst verrauschte Zahlen.
+				</p>
 			</header>
 			<section class="invitees">
 				<h2>Eingeladen sind</h2>

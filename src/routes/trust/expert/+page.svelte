@@ -38,15 +38,16 @@
   │                                    │
   │  sig = finalize(blindSig, inv)     │
   │                                    │
-  │  3. POST /submit (answer + sig)    │ neue Verbindung, kein Session-Cookie
+  │  3. POST /submit (answer + sig)    │ eigene Anfrage, kein Session-Cookie
   │ ──────────────────────────────────► │ prüft sig gegen pubKey
   │                                    │ legt Antwort in den Mix-Pool
   │                                    │ (Arbeitsspeicher, Bündel ab 3)</code></pre>
 		</div>
 		<p>
-			Entscheidend: Zwischen Schritt 2 und 3 liegt ein Verbindungswechsel. Die Einreichung
-			enthält keine Session-ID, keinen Cookie und keinen Referrer. Der Server kann die
-			Signatur prüfen, aber nicht mit der Signieranfrage korrelieren.
+			Entscheidend: Die Einreichung ist eine eigene Anfrage ohne Cookie und ohne Referrer, die
+			der Browser zufällig um 1 bis 30 Sekunden verzögert absendet. Der Server kann die
+			Signatur prüfen, sie aber nicht der Signieranfrage zuordnen. IP-Adresse und Zeitpunkt
+			der Anfragen bleiben ein Restrisiko (siehe unten).
 		</p>
 	</section>
 
@@ -75,10 +76,12 @@
 		<p>
 			Eingehende Antworten liegen zunächst im Arbeitsspeicher des Servers (Mix-Pool). Während der Umfrage schreibt der Server erst, wenn
 			mindestens 3 neue vorliegen, ein Bündel in einer Transaktion in zufälliger Reihenfolge in
-			die Answer-DB. Beim Einfrieren wird der Rest (1 bis 2 Antworten) im selben Schritt
-			geschrieben, ausgewertet und gelöscht. Antworten tragen keinen Zeitstempel. Die
+			die Answer-DB. Beim Einfrieren wird der Rest (1 bis 2 Antworten) nur im Arbeitsspeicher
+			mitgezählt und nie in die Datenbank geschrieben. Antworten tragen keinen Zeitstempel. Die
 			Einreichungszeit einer einzelnen Person lässt sich damit nicht mehr ihrer Antwort zuordnen.
-			Startet der Server neu, gehen bis zu 2 noch nicht geschriebene Antworten verloren.
+			Startet der Server neu, gehen in der Regel bis zu 2 noch nicht geschriebene Antworten pro
+			Umfrage verloren, bis die Betroffenen die Umfrage- oder Ergebnisseite erneut öffnen; ihr
+			Browser sendet die Antwort dann automatisch noch einmal.
 		</p>
 		<p>
 			Beim Einfrieren der Umfrage werden Rohantworten und verbrauchte Signaturen gelöscht,
@@ -105,7 +108,8 @@
 			Ergebnisseite nennt unter jeder Ansicht die Unschärfe (in 9 von 10 Fällen).
 		</p>
 		<p>
-			Ergebnisse werden erst eingefroren, wenn mindestens 10 Antworten gespeichert sind. Danach
+			Ergebnisse werden erst eingefroren, wenn mindestens 10 Antworten vorliegen (gespeicherte und
+			noch im Pool wartende zusammen). Danach
 			ist die Umfrage endgültig geschlossen. Es gibt keinen Export von Einzelantworten, keine
 			frei wählbaren Kreuztabellen und keine Korrelationszahlen: Sichtbar sind nur die Ansichten,
 			die der Ersteller vor dem Einfrieren festgelegt hat. Die eingeladenen Namen (ohne
@@ -123,13 +127,21 @@
 			will, sendet die Antwort über ein anderes Netz, ein VPN oder Tor.
 		</p>
 		<p>
-			Die Garantie gilt gegen jeden, der Datenbanken, Protokolle oder die Admin-Oberfläche
-			einsieht, auch nachträglich. Sie gilt nicht gegen einen Betreiber, der den ausgelieferten
-			Code verändert oder den Arbeitsspeicher des Servers live mitschneidet, während die
-			Umfrage läuft. Dagegen hilft nur, den laufenden Build mit dem Quellcode abzugleichen
+			Während die Umfrage läuft, liegen die Antworten ohne Namen, aber unverrauscht in der
+			Datenbank. Wer Zugriff auf die Datenbank hat und Merkmale einer Person kennt, kann deren
+			Antwort erkennen. Nach dem Einfrieren sind sie gelöscht.
+		</p>
+		<p>
+			Nach dem Einfrieren gilt die Garantie gegen jeden, der Datenbanken, Protokolle, die
+			Admin-Oberfläche oder die veröffentlichten Ergebnisse einsieht. Sie gilt nicht gegen
+			einen Betreiber, der den ausgelieferten Code verändert oder den Arbeitsspeicher des
+			Servers live mitschneidet, während die Umfrage läuft. Dagegen hilft nur, den laufenden Build mit dem Quellcode abzugleichen
 			(siehe unten), und Vertrauen in den Betrieb. Während der Umfrage kann jemand mit
 			Dateizugriff auf die Datenbank im Schreibprotokoll Bündel von 3 sehen, und alte Daten
-			können bis zum Überschreiben forensisch auffindbar sein.
+			können bis zum Überschreiben der Datenträger forensisch auffindbar sein. Das gilt auch
+			nach dem Einfrieren: VACUUM und CHECKPOINT geben den Platz frei, überschreiben ihn aber
+			nicht sofort. Backups der Answer-DB aus der Laufzeit einer Umfrage enthalten
+			Rohantworten.
 		</p>
 		<p>
 			Ebenfalls nicht geschützt: Eingeladene, die sich mit dem Ersteller absprechen. Der

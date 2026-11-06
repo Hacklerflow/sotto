@@ -21,8 +21,9 @@
 			{/if}
 			<p class="description">
 				Du wurdest eingeladen, an einer anonymen Umfrage teilzunehmen.
-				Deine Antworten werden kryptografisch von deiner Identität getrennt —
-				niemand kann nachvollziehen, wer was geantwortet hat.
+				Deine Antwort wird ohne Bezug zu deiner Anmeldung übermittelt, und veröffentlicht werden
+				nur bewusst verrauschte Zahlen. Was das schützt und was nicht, steht unter
+				„Mehr erfahren“.
 			</p>
 			{#if form?.error}
 				<p class="error">{form.error}</p>
