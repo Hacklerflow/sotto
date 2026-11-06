@@ -18,7 +18,7 @@ Additional guarantees:
 - **Dual databases.** Identities and answers live in two physically separate PostgreSQL instances with no foreign keys or shared connection.
 - **Differential privacy.** The survey creator picks an ε per survey (2 to 8 in steps of 0.5, default 6) when creating it. Published results are noised accordingly and shown with a ± margin. There is no cell suppression and no export.
 - **Pooled writes.** While a survey runs, answers are held in server memory and written to the answer database only in bundles of at least 3, in shuffled order, so the database holds no per-answer timing.
-- **Raw answers are deleted at freeze.** Freezing requires at least 10 stored answers. It writes the noised snapshot, then deletes the raw responses, the used signatures and the signing grants.
+- **Raw answers are deleted at freeze.** Freezing first writes any answers still waiting in the pool and requires at least 10 answers in total. It writes the noised snapshot, then deletes the raw responses, the used signatures and the signing grants.
 - **Invitee names are visible.** The creator enters a name per invitee and everyone in the survey can see who was invited. That a person was invited is not hidden, only which answer is theirs.
 
 See [`/trust`](src/routes/trust/+page.svelte) for the plain-language explanation and [`/trust/expert`](src/routes/trust/expert/+page.svelte) for the full technical architecture.

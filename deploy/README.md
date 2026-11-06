@@ -88,7 +88,7 @@ hetzner2: nginx + certbot (443) → sotto-web (3100)
 
 ## Anonymitätsmodell v2: Betriebsanforderungen
 
-- Differential Privacy: ε pro Umfrage (2 bis 8, Standard 6), Ergebnisse mit ±-Angabe. Antworten werden im Server-Speicher gesammelt und ab 3 offenen Antworten gebündelt geschrieben. Beim Einfrieren (mind. 10 Antworten) werden Rohantworten, benutzte Signaturen und Signing-Grants gelöscht. Die Namen der Eingeladenen sind sichtbar.
+- Differential Privacy: ε pro Umfrage (2 bis 8, Standard 6), Ergebnisse mit ±-Angabe. Antworten werden im Server-Speicher gesammelt und ab 3 offenen Antworten gebündelt geschrieben. Beim Einfrieren (mind. 10 Antworten, auch die noch im Pool wartenden zählen) werden Rohantworten, benutzte Signaturen und Signing-Grants gelöscht. Die Namen der Eingeladenen sind sichtbar.
 - Nur ein Server-Prozess (`sotto-web` nicht skalieren): der Pool offener Antworten liegt im Arbeitsspeicher, ein Neustart verliert offene Antworten (Clients senden erneut).
 - `ADDRESS_HEADER=X-Real-IP` ist in `docker-compose.prod.yml` gesetzt und nötig, weil nginx davor sitzt.
 - nginx: `access_log off` für Sotto (steht in `deploy/nginx-sotto.conf`), sonst entstehen Zeitstempel pro Request.
