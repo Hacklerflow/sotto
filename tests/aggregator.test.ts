@@ -6,11 +6,11 @@ import { identityDb } from '../src/lib/server/identity-db';
 import { blindSign, getSurveyPublicKey } from '../src/lib/server/blind-signer';
 import { createInvitations, createSurvey, redeemInvitation } from '../src/lib/server/invitations';
 import { acceptSubmission, clearPoolForTests } from '../src/lib/server/mix-pool';
-import { freezeResults, viewSensitivity } from '../src/lib/server/aggregator';
+import { aggregate, freezeResults } from '../src/lib/server/aggregator';
 import { labelsForQuestion } from '../src/lib/server/binning';
-import { noiseInterval90 } from '../src/lib/server/differential-privacy';
+import { noiseInterval90, viewSensitivity } from '../src/lib/noise-budget';
 import { loadSurveyResults } from '../src/lib/server/results';
-import { responses, resultSnapshots, usedSignatures } from '../drizzle/answer-schema';
+import { responses, resultSnapshots, surveys, usedSignatures } from '../drizzle/answer-schema';
 import type { SurveyConfig } from '../src/lib/types/survey';
 import { config, createTestSurvey, insertAnswers, plainAnswers } from './aggregation-fixtures';
 
@@ -137,7 +137,7 @@ test('every grid cell is noised, shown counts are non-negative integers', async 
 		await insertAnswers(attemptSurveyId, plainAnswers(30));
 		const snapshot = await freezeResults(attemptSurveyId);
 		for (const dimension of snapshot.aggregatedData.dimensions) {
-			expect(dimension.plusMinus).toBe(noiseInterval90(12, 2 * 2 * 2));
+			expect(dimension.plusMinus).toBe(noiseInterval90(8, 2 * 2 * 2));
 			for (const point of dimension.points) {
 				expect(Number.isInteger(point.count)).toBe(true);
 				expect(point.count).toBeGreaterThan(0);
@@ -163,8 +163,9 @@ test('noise is drawn once and stored', async () => {
 });
 
 test('noise budget splits across views', async () => {
-	const oneView: SurveyConfig = { ...config, dimensions: [], distributions: ['channel'] };
-	const fiveViews: SurveyConfig = { ...config, distributions: ['channel', 'age', 'income'] };
+	// Same ε for both; a single view needs ε 2 to pass the ± 2 floor.
+	const oneView: SurveyConfig = { ...config, dimensions: [], distributions: ['channel'], epsilon: 2 };
+	const fiveViews: SurveyConfig = { ...config, distributions: ['channel', 'age', 'income'], epsilon: 2 };
 	const plusMinusFor = async (surveyConfig: SurveyConfig) => {
 		const targetSurveyId = await createTestSurvey(surveyConfig);
 		await insertAnswers(targetSurveyId, plainAnswers(12));
@@ -205,13 +206,13 @@ test('distributions cover only configured questions with every label in fixed or
 		'rare_category'
 	]);
 	for (const category of categories) {
-		expect(category.plusMinus).toBe(noiseInterval90(12, 2 * 4 * 2));
+		expect(category.plusMinus).toBe(noiseInterval90(8, 2 * 4 * 2));
 		for (const entry of category.entries) {
 			expect(Number.isInteger(entry.count)).toBe(true);
 			expect(entry.count).toBeGreaterThanOrEqual(0);
 		}
 	}
-	expect(snapshot.aggregatedData.epsilon).toBe(6);
+	expect(snapshot.aggregatedData.epsilon).toBe(4);
 });
 
 test('bubble size is a noisy mean, an integer within the range', async () => {
@@ -224,7 +225,7 @@ test('bubble size is a noisy mean, an integer within the range', async () => {
 		dimensions: [{ xAxis: 'group', yAxis: 'kind', sizeAxis: 'amount', chartType: 'bubble' }],
 		visualizations: [],
 		distributions: [],
-		epsilon: 8
+		epsilon: 4
 	};
 	const targetSurveyId = await createTestSurvey(surveyConfig);
 	await insertAnswers(
@@ -284,4 +285,51 @@ test('multi-choice views cost one unit of sensitivity per option', () => {
 	expect(
 		viewSensitivity({ id: 'q', text: 'Q', type: 'multi-choice', options: ['a', 'b', 'c'] })
 	).toBe(3);
+});
+
+test('a label is never published twice, even for a config that bypassed validation', () => {
+	const unvalidated: SurveyConfig = {
+		questions: [
+			{ id: 'pick', text: 'Pick', type: 'single-choice', options: ['A', 'A', 'B'] },
+			{ id: 'amount', text: 'Amount', type: 'number', bins: [1000, 1040, 1080] }
+		],
+		dimensions: [{ xAxis: 'pick', yAxis: 'amount', chartType: 'bar' }],
+		visualizations: [],
+		distributions: ['pick', 'amount'],
+		epsilon: 2
+	};
+	const answers = Array.from({ length: 12 }, (_, index) => ({
+		pick: index % 2 === 0 ? 'A' : 'B',
+		amount: 1000 + index * 10
+	}));
+	const result = aggregate(unvalidated, answers);
+	for (const category of result.categories) {
+		const labels = category.entries.map((entry) => entry.label);
+		expect(new Set(labels).size).toBe(labels.length);
+	}
+	const cells = result.dimensions[0].points.map((point) => `${point.x}|${point.y}`);
+	expect(new Set(cells).size).toBe(cells.length);
+});
+
+test('a legacy snapshot without epsilon is never served', async () => {
+	// v1 shape: exact counts, no noise, no epsilon; the v1 config had no bins either.
+	const [legacy] = await answerDb
+		.insert(surveys)
+		.values({
+			title: 'Legacy',
+			config: { questions: [{ id: 'age', text: 'Age', type: 'number' }], dimensions: [], visualizations: [] },
+			status: 'closed',
+			thresholdMet: true
+		})
+		.returning({ id: surveys.id });
+	await answerDb.insert(resultSnapshots).values({
+		surveyId: legacy.id,
+		data: { responseCount: 12, dimensions: [], categories: [{ questionId: 'age', entries: [] }] }
+	});
+	const results = await loadSurveyResults(legacy.id);
+	expect(results.state).toBe('waiting');
+	expect(results).toMatchObject({
+		note: 'Diese Umfrage stammt aus einer älteren Version und wird nicht mehr angezeigt.'
+	});
+	expect(JSON.stringify(results)).not.toContain('"entries"');
 });

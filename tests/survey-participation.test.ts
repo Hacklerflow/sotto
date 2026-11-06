@@ -21,7 +21,7 @@ const config: SurveyConfig = {
 	dimensions: [],
 	visualizations: [],
 	distributions: ['q2'],
-	epsilon: 6
+	epsilon: 2
 };
 
 afterEach(() => {

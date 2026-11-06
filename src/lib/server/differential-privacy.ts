@@ -1,7 +1,9 @@
 // Exact discrete Laplace sampler after Canonne, Kamath, Steinke (2020),
 // "The Discrete Gaussian for Differential Privacy", Algorithms 1 and 2.
-// All sampling decisions use integers and crypto randomness only; floating
-// point appears solely in noiseInterval90, which is for display.
+// All sampling decisions use integers and crypto randomness only; the display
+// interval noiseInterval90 lives in the shared noise-budget module.
+
+import { assertPositiveIntegers } from '../noise-budget';
 
 const TWO_POW_64 = 1n << 64n;
 
@@ -35,11 +37,18 @@ function bernoulliExpMinus(numerator: number, denominator: number): boolean {
 	return bernoulliExpMinus(numerator % denominator, denominator);
 }
 
-function assertPositiveIntegers(rateNumerator: number, rateDenominator: number): void {
-	const valid = [rateNumerator, rateDenominator].every(
-		(value) => Number.isInteger(value) && value > 0 && value < 2 ** 32
+// floor((U + t·V) / s) from Algorithm 2. With t up to 2^32, t·V can pass 2^53 where doubles lose
+// integers, so the arithmetic runs in BigInt; division of non-negative BigInts is floor division.
+// Exported for its precision test.
+export function laplaceMagnitude(
+	remainder: number,
+	wholeSteps: number,
+	scaleNumerator: number,
+	scaleDenominator: number
+): bigint {
+	return (
+		(BigInt(remainder) + BigInt(scaleNumerator) * BigInt(wholeSteps)) / BigInt(scaleDenominator)
 	);
-	if (!valid) throw new Error('rate must be positive integers');
 }
 
 // P(z) proportional to exp(-|z| * rateNumerator / rateDenominator).
@@ -54,20 +63,12 @@ export function sampleDiscreteLaplace(rateNumerator: number, rateDenominator: nu
 		if (!bernoulliExpMinus(remainder, scaleNumerator)) continue;
 		let wholeSteps = 0;
 		while (bernoulliExpMinus(1, 1)) wholeSteps += 1;
-		const magnitude = Math.floor(
-			(remainder + scaleNumerator * wholeSteps) / scaleDenominator
+		// Tiny in practice, so converting back to a number is exact.
+		const magnitude = Number(
+			laplaceMagnitude(remainder, wholeSteps, scaleNumerator, scaleDenominator)
 		);
 		const negative = bernoulliRational(1, 2);
 		if (negative && magnitude === 0) continue;
 		return negative ? -magnitude : magnitude;
 	}
-}
-
-// Smallest k such that the noise lies within [-k, k] with probability >= 0.9.
-export function noiseInterval90(rateNumerator: number, rateDenominator: number): number {
-	assertPositiveIntegers(rateNumerator, rateDenominator);
-	const decay = Math.exp(-rateNumerator / rateDenominator);
-	let bound = 0;
-	while (1 - (2 * decay ** (bound + 1)) / (1 + decay) < 0.9) bound += 1;
-	return bound;
 }

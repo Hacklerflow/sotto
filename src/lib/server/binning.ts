@@ -1,5 +1,5 @@
 import { formatNumber } from '../number-format';
-import type { Question } from '../types/survey';
+import { rangeClassEdges, type Question } from '../types/survey';
 
 export type AnswerValue = number | string | string[];
 export type Answers = Record<string, AnswerValue>;
@@ -8,17 +8,11 @@ export function isNumericQuestion(question: Question): boolean {
 	return question.type === 'number' || question.type === 'range';
 }
 
-const RANGE_CLASS_COUNT = 4;
-
 // Number questions use the creator's edges; a range without bins is split into equal classes.
 function classEdges(question: Question): number[] {
 	if (question.type === 'number') return question.bins ?? [];
 	if (question.bins) return question.bins;
-	const { min, max } = question.range ?? { min: 0, max: 0 };
-	return Array.from(
-		{ length: RANGE_CLASS_COUNT + 1 },
-		(_, index) => min + ((max - min) * index) / RANGE_CLASS_COUNT
-	);
+	return rangeClassEdges(question.range ?? { min: 0, max: 0 });
 }
 
 function edgeLabels(edges: number[], outside: boolean): string[] {

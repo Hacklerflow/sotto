@@ -14,7 +14,8 @@ export const config: SurveyConfig = {
 	],
 	visualizations: [],
 	distributions: [],
-	epsilon: 6
+	// Two views: ε 4 is the largest budget that keeps every view at ± 2 or more.
+	epsilon: 4
 };
 
 export async function createTestSurvey(surveyConfig: SurveyConfig = config): Promise<string> {

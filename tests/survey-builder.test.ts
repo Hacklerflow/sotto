@@ -82,6 +82,7 @@ test('validateSurveyConfig returns a normalized config without unknown fields', 
 			{ id: 'q1', text: 'A', type: 'number', unit: 'kW', bins: [0, 10], extra: 1, options: ['x', 'y'] }
 		],
 		distributions: ['q1'],
+		epsilon: 2,
 		hacked: true
 	});
 	expect(result).toEqual({
@@ -89,7 +90,7 @@ test('validateSurveyConfig returns a normalized config without unknown fields', 
 		dimensions: [],
 		visualizations: [],
 		distributions: ['q1'],
-		epsilon: 6
+		epsilon: 2
 	});
 	expect(() =>
 		validateSurveyConfig({
@@ -110,7 +111,9 @@ test('rejects epsilon outside 2..8 or not a multiple of 0.5', () => {
 
 test('defaults epsilon to 6 and distributions to an empty list', () => {
 	const { epsilon, distributions, ...rest } = valid;
-	const result = validateSurveyConfig(rest);
+	// Three views keep the default ε 6 at the ± 2 floor.
+	const dimensions = [...(rest.dimensions as object[]), { xAxis: 'q1', yAxis: 'q3', chartType: 'scatter' }];
+	const result = validateSurveyConfig({ ...rest, dimensions });
 	expect(result.epsilon).toBe(6);
 	expect(result.distributions).toEqual([]);
 });
@@ -213,9 +216,9 @@ const choiceQuestions: Question[] = [
 	{ id: 'q1', text: 'A', type: 'single-choice', options: ['x', 'y'] }
 ];
 
-function renderBuilder(distributions: string[]) {
+function renderBuilder(distributions: string[], epsilon = 6) {
 	return render(SurveyBuilder, {
-		props: { questions: choiceQuestions, dimensions: [], distributions, epsilon: 6 }
+		props: { questions: choiceQuestions, dimensions: [], distributions, epsilon }
 	});
 }
 
@@ -233,7 +236,8 @@ test('view counter blocks saving at zero views and allows one to five', () => {
 	const zero = renderBuilder([]);
 	expect(saveButton(zero).disabled).toBe(true);
 	zero.unmount();
-	const one = renderBuilder(['q1']);
+	// A single view reaches the ± 2 noise floor only at ε 2.
+	const one = renderBuilder(['q1'], 2);
 	expect(one.getByText('1 von 5 Ansichten')).toBeTruthy();
 	expect(saveButton(one).disabled).toBe(false);
 });
@@ -261,4 +265,63 @@ test('shows an inline error for an unparseable bin edge', async () => {
 		target: { value: '3x0; 5' }
 	});
 	expect(view.getByText('Ungültige Grenze: 3x0')).toBeTruthy();
+});
+
+test('rejects choice questions with repeated options', () => {
+	for (const type of ['single-choice', 'multi-choice']) {
+		expect(() =>
+			validateSurveyConfig({
+				...valid,
+				questions: [{ id: 'q1', text: 'Pick', type, options: ['A', 'A', 'B'] }],
+				dimensions: [],
+				visualizations: [],
+				distributions: ['q1'],
+				epsilon: 2
+			})
+		).toThrow('options must be unique');
+	}
+});
+
+test('rejects range questions whose default classes print the same label', () => {
+	const colliding = valid.questions.map((question) =>
+		question.id === 'q2' ? { ...question, range: { min: 1000, max: 1060 } } : question
+	);
+	expect(() => validateSurveyConfig({ ...valid, questions: colliding })).toThrow(
+		'bin edges must produce distinct labels'
+	);
+});
+
+const threeChoiceQuestions: Question[] = [
+	{ id: 'q1', text: 'A', type: 'single-choice', options: ['x', 'y'] },
+	{ id: 'q2', text: 'B', type: 'single-choice', options: ['x', 'y'] },
+	{ id: 'q3', text: 'C', type: 'single-choice', options: ['x', 'y'] }
+];
+
+test('rejects a config whose views would get less than ± 2 noise', () => {
+	expect(() =>
+		validateSurveyConfig({ questions: threeChoiceQuestions, distributions: ['q1'], epsilon: 6 })
+	).toThrow('noise too small: choose a smaller epsilon or more views');
+	expect(() =>
+		validateSurveyConfig({
+			questions: threeChoiceQuestions,
+			distributions: ['q1', 'q2', 'q3'],
+			epsilon: 6
+		})
+	).not.toThrow();
+});
+
+test('builder shows ± per view and blocks saving below ± 2', () => {
+	const view = render(SurveyBuilder, {
+		props: { questions: choiceQuestions, dimensions: [], distributions: ['q1'], epsilon: 6 }
+	});
+	expect(view.getAllByText('± 0').length).toBeGreaterThan(0);
+	expect(view.getByText(/Zu wenig Rauschen/)).toBeTruthy();
+	expect(saveButton(view).disabled).toBe(true);
+	view.unmount();
+	const enough = render(SurveyBuilder, {
+		props: { questions: choiceQuestions, dimensions: [], distributions: ['q1'], epsilon: 2 }
+	});
+	expect(enough.getAllByText('± 2').length).toBeGreaterThan(0);
+	expect(enough.queryByText(/Zu wenig Rauschen/)).toBeNull();
+	expect(saveButton(enough).disabled).toBe(false);
 });

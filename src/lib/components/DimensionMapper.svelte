@@ -3,8 +3,14 @@
 
 	let {
 		questions,
-		dimensions = $bindable()
-	}: { questions: Question[]; dimensions: Dimension[] } = $props();
+		dimensions = $bindable(),
+		plusMinusValues = []
+	}: {
+		questions: Question[];
+		dimensions: Dimension[];
+		// Expected ± (90 %) per dimension, null while incomplete; computed by the builder.
+		plusMinusValues?: (number | null)[];
+	} = $props();
 
 	const chartLabels: Record<ChartType, string> = {
 		sankey: 'Sankey',
@@ -86,6 +92,9 @@
 				</select>
 			</label>
 			<p class="preview">{preview(dimension)}</p>
+			{#if plusMinusValues[index] != null}
+				<p class="plus-minus">Unschärfe der Zählungen: <span>± {plusMinusValues[index]}</span></p>
+			{/if}
 		</div>
 	{/each}
 	<button type="button" class="add-btn" onclick={addDimension} disabled={questions.length === 0}>
@@ -165,6 +174,11 @@
 		font-size: var(--font-size-small);
 		color: var(--color-muted);
 		font-style: italic;
+	}
+	.plus-minus {
+		margin: 0;
+		font-size: var(--font-size-small);
+		color: var(--color-muted);
 	}
 	.add-btn {
 		min-height: 40px;

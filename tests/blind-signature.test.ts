@@ -36,7 +36,7 @@ async function setup() {
 		dimensions: [],
 		visualizations: [],
 		distributions: ['q1'],
-		epsilon: 6
+		epsilon: 2
 	});
 	const [invite] = await createInvitations(survey.id, [
 		{ email: `blind-${survey.id}@test.com`, name: 'Blind' }

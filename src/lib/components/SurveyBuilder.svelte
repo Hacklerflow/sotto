@@ -7,6 +7,12 @@
 		type Dimension,
 		type Question
 	} from '../types/survey';
+	import {
+		crossTabSensitivity,
+		distributionSensitivity,
+		MINIMUM_PLUS_MINUS,
+		plusMinusFor
+	} from '../noise-budget';
 	import DimensionMapper from './DimensionMapper.svelte';
 	import QuestionEditor from './QuestionEditor.svelte';
 
@@ -30,7 +36,41 @@
 	);
 
 	const views = $derived(countViews({ dimensions, distributions }));
-	const saveBlocked = $derived(views < 1 || views > MAXIMUM_VIEWS || submitting);
+
+	// Empty option lines are dropped before saving, so they must not count towards the sensitivity.
+	function findQuestion(id: string): Question | undefined {
+		const question = questions.find((candidate) => candidate.id === id);
+		if (!question?.options) return question;
+		return { ...question, options: question.options.filter((option) => option.trim() !== '') };
+	}
+
+	// Same formula as the server; null while a view is incomplete or the count is out of bounds.
+	function plusMinusOf(sensitivity: number): number | null {
+		if (views < 1 || views > MAXIMUM_VIEWS || sensitivity < 1) return null;
+		return plusMinusFor(epsilon, views, sensitivity);
+	}
+
+	function distributionPlusMinus(id: string): number | null {
+		const question = findQuestion(id);
+		return question ? plusMinusOf(distributionSensitivity(question)) : null;
+	}
+
+	function dimensionPlusMinus(dimension: Dimension): number | null {
+		const xQuestion = findQuestion(dimension.xAxis);
+		const yQuestion = findQuestion(dimension.yAxis);
+		if (!xQuestion || !yQuestion) return null;
+		return plusMinusOf(crossTabSensitivity(xQuestion, yQuestion));
+	}
+
+	const dimensionPlusMinusValues = $derived(dimensions.map(dimensionPlusMinus));
+	const smallestPlusMinus = $derived.by(() => {
+		const known = [...distributions.map(distributionPlusMinus), ...dimensionPlusMinusValues].filter(
+			(value): value is number => value !== null
+		);
+		return known.length > 0 ? Math.min(...known) : null;
+	});
+	const noiseTooSmall = $derived(smallestPlusMinus !== null && smallestPlusMinus < MINIMUM_PLUS_MINUS);
+	const saveBlocked = $derived(views < 1 || views > MAXIMUM_VIEWS || noiseTooSmall || submitting);
 
 	// A removed question must not stay behind as a hidden view.
 	$effect(() => {
@@ -57,11 +97,14 @@
 				onchange={(event) => toggleDistribution(question.id, event.currentTarget.checked)}
 			/>
 			<span>{question.text || question.id}</span>
+			{#if distributions.includes(question.id) && distributionPlusMinus(question.id) !== null}
+				<span class="plus-minus">± {distributionPlusMinus(question.id)}</span>
+			{/if}
 		</label>
 	{/each}
 </section>
 
-<DimensionMapper {questions} bind:dimensions />
+<DimensionMapper {questions} bind:dimensions plusMinusValues={dimensionPlusMinusValues} />
 
 <section>
 	<h2>Genauigkeit</h2>
@@ -73,14 +116,23 @@
 			{/each}
 		</select>
 	</label>
-	<p class="hint">Kleiner = anonymer, aber ungenauer</p>
+	<p class="hint">Kleiner = anonymer, aber ungenauer. Je mehr Ansichten, desto mehr Unschärfe pro Ansicht.</p>
 </section>
 
-<p class="counter" class:over={views > MAXIMUM_VIEWS}>
+<p class="counter" class:over={views > MAXIMUM_VIEWS || noiseTooSmall}>
 	<span>{views} von {MAXIMUM_VIEWS} Ansichten</span>
+	{#if smallestPlusMinus !== null}
+		<span class="counter-noise">· kleinste Unschärfe ± {smallestPlusMinus}</span>
+	{/if}
 </p>
 {#if views < 1}
 	<p class="hint">Mindestens eine Ansicht (Verteilung oder Dimension) ist nötig.</p>
+{/if}
+{#if noiseTooSmall}
+	<p class="hint warning">
+		Zu wenig Rauschen: Jede Ansicht braucht mindestens ± {MINIMUM_PLUS_MINUS}, sonst lassen sich
+		einzelne Antworten zu genau zurückrechnen. Wähle ein kleineres ε oder mehr Ansichten.
+	</p>
 {/if}
 
 <button type="submit" class="submit-btn" disabled={saveBlocked}>
@@ -96,6 +148,18 @@
 		font-size: var(--font-size-small);
 		color: var(--color-muted);
 		margin: 0 0 var(--space-2);
+	}
+	.plus-minus {
+		font-size: var(--font-size-small);
+		color: var(--color-muted);
+		margin-left: auto;
+	}
+	.counter-noise {
+		font-weight: 400;
+	}
+	.warning {
+		color: var(--color-accent);
+		font-weight: 600;
 	}
 	.check {
 		display: flex;

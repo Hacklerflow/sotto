@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { noiseInterval90, sampleDiscreteLaplace } from '../src/lib/server/differential-privacy';
+import { noiseInterval90 } from '../src/lib/noise-budget';
+import { laplaceMagnitude, sampleDiscreteLaplace } from '../src/lib/server/differential-privacy';
 
 const SAMPLE_COUNT = 20_000;
 
@@ -43,4 +44,9 @@ test('noiseInterval90 matches the spec table', () => {
 
 test('rejects non-integer arguments', () => {
 	expect(() => sampleDiscreteLaplace(1.5, 2)).toThrow('rate must be positive integers');
+});
+
+test('magnitude stays exact beyond 2^53', () => {
+	// t = 320000000, s = 4, V = 112589991, U = 4: (4 + t·V) / 4 = 9007199280000001 exceeds 2^53.
+	expect(laplaceMagnitude(4, 112589991, 320000000, 4)).toBe(9007199280000001n);
 });

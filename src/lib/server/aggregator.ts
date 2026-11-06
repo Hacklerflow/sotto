@@ -3,7 +3,14 @@ import { answerDb } from './answer-db';
 import { responses, resultSnapshots, surveys, usedSignatures } from '../../../drizzle/answer-schema';
 import { countViews, type ChartType, type Question, type SurveyConfig } from '../types/survey';
 import { buildLabeler, labelsForQuestion, type Answers } from './binning';
-import { noiseInterval90, sampleDiscreteLaplace } from './differential-privacy';
+import { sampleDiscreteLaplace } from './differential-privacy';
+import {
+	crossTabSensitivity,
+	distributionSensitivity,
+	noiseRateDenominator,
+	noiseRateNumerator,
+	plusMinusFor
+} from '../noise-budget';
 import { discardPool, flushPool } from './mix-pool';
 import { loadSurveyForAggregation, MINIMUM_RESPONSES } from './threshold';
 
@@ -47,30 +54,24 @@ export type ResultSnapshot = {
 	aggregatedData: AggregatedData;
 };
 
-// The budget epsilon is split evenly over all published views. A statistic with sensitivity Δ
-// then needs noise with rate (epsilon / views) / Δ = 2·epsilon / (2·views·Δ); epsilon is a
-// multiple of 0.5, so 2·epsilon keeps the rate an integer fraction for the exact sampler.
-type NoiseBudget = { rateNumerator: number; viewCount: number };
+type NoiseBudget = { epsilon: number; viewCount: number };
 
 function noiseBudget(config: SurveyConfig): NoiseBudget {
-	return { rateNumerator: 2 * config.epsilon, viewCount: countViews(config) };
-}
-
-function rateDenominator(budget: NoiseBudget, sensitivity: number): number {
-	return 2 * budget.viewCount * sensitivity;
+	return { epsilon: config.epsilon, viewCount: countViews(config) };
 }
 
 function addNoise(budget: NoiseBudget, sensitivity: number, value: number): number {
-	return value + sampleDiscreteLaplace(budget.rateNumerator, rateDenominator(budget, sensitivity));
+	return (
+		value +
+		sampleDiscreteLaplace(
+			noiseRateNumerator(budget.epsilon),
+			noiseRateDenominator(budget.viewCount, sensitivity)
+		)
+	);
 }
 
-function plusMinusFor(budget: NoiseBudget, sensitivity: number): number {
-	return noiseInterval90(budget.rateNumerator, rateDenominator(budget, sensitivity));
-}
-
-// How many labels one person can contribute per question: a multi-choice answer may tick every option.
-export function viewSensitivity(question: Question): number {
-	return question.type === 'multi-choice' ? (question.options?.length ?? 1) : 1;
+function viewPlusMinus(budget: NoiseBudget, sensitivity: number): number {
+	return plusMinusFor(budget.epsilon, budget.viewCount, sensitivity);
 }
 
 function findQuestion(config: SurveyConfig, id: string): Question {
@@ -94,6 +95,12 @@ function sizeOffset(question: Question, response: Answers): number | null {
 	return Math.round(Math.min(max, Math.max(min, value))) - min;
 }
 
+// Validation rejects repeated labels; deduplicating here as well guarantees no label is ever
+// published twice, which would spend the budget of one view twice.
+function distinctLabels(question: Question): string[] {
+	return [...new Set(labelsForQuestion(question))];
+}
+
 type GridCell = { x: string; y: string; count: number; offsetSum: number };
 
 function cellKey(x: string, y: string): string {
@@ -108,8 +115,8 @@ function tallyGrid(
 	answers: Answers[]
 ): GridCell[] {
 	const grid = new Map<string, GridCell>();
-	for (const x of labelsForQuestion(xQuestion)) {
-		for (const y of labelsForQuestion(yQuestion)) {
+	for (const x of distinctLabels(xQuestion)) {
+		for (const y of distinctLabels(yQuestion)) {
 			grid.set(cellKey(x, y), { x, y, count: 0, offsetSum: 0 });
 		}
 	}
@@ -158,10 +165,9 @@ function aggregateDimension(
 	const xQuestion = findQuestion(config, dimension.xAxis);
 	const yQuestion = findQuestion(config, dimension.yAxis);
 	const sizeQuestion = dimension.sizeAxis ? findQuestion(config, dimension.sizeAxis) : undefined;
-	const cellsPerPerson = viewSensitivity(xQuestion) * viewSensitivity(yQuestion);
-	const countSensitivity = 2 * cellsPerPerson;
+	const countSensitivity = crossTabSensitivity(xQuestion, yQuestion);
 	const sizeRange = sizeQuestion?.range ? sizeQuestion.range.max - sizeQuestion.range.min : 0;
-	const sumSensitivity = 2 * sizeRange * cellsPerPerson;
+	const sumSensitivity = sizeRange * countSensitivity;
 
 	const points: AggregatedPoint[] = [];
 	// With a size axis the counts cover only people who answered x, y and the size question.
@@ -179,7 +185,7 @@ function aggregateDimension(
 		xAxis: dimension.xAxis,
 		yAxis: dimension.yAxis,
 		points,
-		plusMinus: plusMinusFor(budget, countSensitivity)
+		plusMinus: viewPlusMinus(budget, countSensitivity)
 	};
 	if (dimension.sizeAxis) result.sizeAxis = dimension.sizeAxis;
 	if (dimension.chartType === 'sankey') {
@@ -199,7 +205,7 @@ function aggregateDistribution(
 	budget: NoiseBudget,
 	answers: Answers[]
 ): CategoryDistribution {
-	const labels = labelsForQuestion(question);
+	const labels = distinctLabels(question);
 	const counts = new Map(labels.map((label) => [label, 0]));
 	const labeler = buildLabeler(question);
 	for (const response of answers) {
@@ -208,7 +214,7 @@ function aggregateDistribution(
 			if (current !== undefined) counts.set(label, current + 1);
 		}
 	}
-	const sensitivity = 2 * viewSensitivity(question);
+	const sensitivity = distributionSensitivity(question);
 	return {
 		questionId: question.id,
 		questionText: question.text,
@@ -216,11 +222,12 @@ function aggregateDistribution(
 			label,
 			count: Math.max(0, addNoise(budget, sensitivity, counts.get(label) ?? 0))
 		})),
-		plusMinus: plusMinusFor(budget, sensitivity)
+		plusMinus: viewPlusMinus(budget, sensitivity)
 	};
 }
 
-function aggregate(config: SurveyConfig, answers: Answers[]): AggregatedData {
+// Exported for tests that check the output shape without a database.
+export function aggregate(config: SurveyConfig, answers: Answers[]): AggregatedData {
 	const budget = noiseBudget(config);
 	return {
 		responseCount: answers.length,

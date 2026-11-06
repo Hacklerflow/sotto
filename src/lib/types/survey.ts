@@ -1,4 +1,10 @@
 import { formatNumber } from '../number-format';
+import {
+	crossTabSensitivity,
+	distributionSensitivity,
+	MINIMUM_PLUS_MINUS,
+	plusMinusFor
+} from '../noise-budget';
 
 // No free-text question type on purpose: free text can identify respondents.
 export const QUESTION_TYPES = ['number', 'single-choice', 'multi-choice', 'range'] as const;
@@ -43,6 +49,21 @@ export const EPSILON_DEFAULT = 6;
 export const MAXIMUM_VIEWS = 5;
 export const MAXIMUM_MULTI_CHOICE_OPTIONS = 4;
 export const MAXIMUM_RANGE_SPAN = 1_000_000;
+export const RANGE_CLASS_COUNT = 4;
+
+// A range without bins is split into equal classes; shared by the labels and the label collision check.
+export function rangeClassEdges(range: { min: number; max: number }): number[] {
+	return Array.from(
+		{ length: RANGE_CLASS_COUNT + 1 },
+		(_, index) => range.min + ((range.max - range.min) * index) / RANGE_CLASS_COUNT
+	);
+}
+
+// Edges like 1000 and 1040 both print as "1k"; the classes would be indistinguishable and their
+// label would be published twice.
+function hasDistinctEdgeLabels(edges: number[]): boolean {
+	return new Set(edges.map(formatNumber)).size === edges.length;
+}
 
 // A size axis is an extra published view, so it counts like a distribution.
 export function countViews(config: Pick<SurveyConfig, 'dimensions' | 'distributions'>): number {
@@ -86,6 +107,8 @@ function validateQuestion(raw: unknown, seenIds: Set<string>): Question {
 		if (type === 'multi-choice' && options.length > MAXIMUM_MULTI_CHOICE_OPTIONS) {
 			throw new Error(`multi-choice questions allow at most ${MAXIMUM_MULTI_CHOICE_OPTIONS} options`);
 		}
+		// A repeated option would be published as two cells that one answer fills both of.
+		if (new Set(options).size !== options.length) throw new Error('options must be unique');
 		question.options = options.map(String);
 	}
 	if (type === 'number' && raw.unit !== undefined) {
@@ -102,10 +125,7 @@ function validateQuestion(raw: unknown, seenIds: Set<string>): Question {
 		) {
 			throw new Error('number question needs at least two ascending bins');
 		}
-		// Edges like 1000 and 1040 both print as "1k"; the classes would be indistinguishable.
-		if (new Set(bins.map(formatNumber)).size !== bins.length) {
-			throw new Error('bin edges must produce distinct labels');
-		}
+		if (!hasDistinctEdgeLabels(bins)) throw new Error('bin edges must produce distinct labels');
 		question.bins = [...bins];
 	}
 	if (type === 'range') {
@@ -121,6 +141,9 @@ function validateQuestion(raw: unknown, seenIds: Set<string>): Question {
 		// Keeps the noise sampler's argument below its 2^32 limit.
 		if (range.max - range.min > MAXIMUM_RANGE_SPAN) throw new Error(`range must span at most ${MAXIMUM_RANGE_SPAN}`);
 		question.range = { min: range.min, max: range.max };
+		if (!hasDistinctEdgeLabels(rangeClassEdges(question.range))) {
+			throw new Error('bin edges must produce distinct labels');
+		}
 	}
 	return question;
 }
@@ -168,6 +191,33 @@ export function validateAnswers(
 		}
 	}
 	return validated;
+}
+
+function questionById(questions: Question[], id: string): Question {
+	const question = questions.find((candidate) => candidate.id === id);
+	if (!question) throw new Error(`unknown question id: ${id}`);
+	return question;
+}
+
+// The floor of ± 2 per view holds on the server too, so no request can publish a view with less
+// noise. A size view is gated by its dimension's count interval.
+function assertMinimumNoise(
+	config: Pick<SurveyConfig, 'questions' | 'dimensions' | 'distributions' | 'epsilon'>,
+	viewCount: number
+): void {
+	const sensitivities = [
+		...config.distributions.map((id) => distributionSensitivity(questionById(config.questions, id))),
+		...config.dimensions.map((dimension) =>
+			crossTabSensitivity(
+				questionById(config.questions, dimension.xAxis),
+				questionById(config.questions, dimension.yAxis)
+			)
+		)
+	];
+	const tooLittleNoise = sensitivities.some(
+		(sensitivity) => plusMinusFor(config.epsilon, viewCount, sensitivity) < MINIMUM_PLUS_MINUS
+	);
+	if (tooLittleNoise) throw new Error('noise too small: choose a smaller epsilon or more views');
 }
 
 export function validateSurveyConfig(config: unknown): SurveyConfig {
@@ -251,6 +301,7 @@ export function validateSurveyConfig(config: unknown): SurveyConfig {
 	const viewCount = countViews({ dimensions, distributions });
 	if (viewCount < 1) throw new Error('at least one view required');
 	if (viewCount > MAXIMUM_VIEWS) throw new Error(`at most ${MAXIMUM_VIEWS} views per survey`);
+	assertMinimumNoise({ questions, dimensions, distributions, epsilon }, viewCount);
 
 	return { questions, dimensions, visualizations, distributions, epsilon };
 }

@@ -35,7 +35,7 @@ async function setup(participantCount: number) {
 		dimensions: [],
 		visualizations: [],
 		distributions: ['q1'],
-		epsilon: 6
+		epsilon: 2
 	});
 	const publicKey = await crypto.subtle.importKey(
 		'spki',

@@ -31,19 +31,23 @@
 	<main class="waiting-page">
 		<p class="logo">sotto</p>
 		<h1>{results.title}</h1>
-		<div class="waiting-card">
-			<p class="waiting-count">
-				Noch <span class="waiting-number">{missing}</span> {missing === 1 ? 'Antwort' : 'Antworten'} nötig
-			</p>
-			<div class="progress-track">
-				<div class="progress-fill" style="width: {Math.round((results.responseCount / results.requiredCount) * 100)}%"></div>
+		{#if results.note}
+			<p class="waiting-hint">{results.note}</p>
+		{:else}
+			<div class="waiting-card">
+				<p class="waiting-count">
+					Noch <span class="waiting-number">{missing}</span> {missing === 1 ? 'Antwort' : 'Antworten'} nötig
+				</p>
+				<div class="progress-track">
+					<div class="progress-fill" style="width: {Math.round((results.responseCount / results.requiredCount) * 100)}%"></div>
+				</div>
+				<p class="progress-label">{results.responseCount} von {results.requiredCount} Antworten</p>
+				<p class="waiting-hint">
+					Ergebnisse erscheinen erst, wenn genug Personen teilgenommen haben,
+					damit sich niemand herauslesen lässt.
+				</p>
 			</div>
-			<p class="progress-label">{results.responseCount} von {results.requiredCount} Antworten</p>
-			<p class="waiting-hint">
-				Ergebnisse erscheinen erst, wenn genug Personen teilgenommen haben,
-				damit sich niemand herauslesen lässt.
-			</p>
-		</div>
+		{/if}
 	</main>
 {:else}
 	{@const { config, aggregatedData } = results}
