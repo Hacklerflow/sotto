@@ -8,6 +8,7 @@ import { blindSign, getSurveyPublicKey } from '../src/lib/server/blind-signer';
 import {
 	acceptSubmission,
 	clearPoolForTests,
+	discardPool,
 	flushPool,
 	submissionState
 } from '../src/lib/server/mix-pool';
@@ -144,4 +145,75 @@ test('flush does not check survey status and discards nothing else', async () =>
 	}
 	await answerDb.update(surveys).set({ status: 'closed' }).where(eq(surveys.id, surveyId));
 	expect(await flushPool(surveyId)).toBe(2);
+});
+
+test('a flush inside a passed transaction leaves the pool alone, so a rollback loses nothing', async () => {
+	const { surveyId, credentials } = await setup(2);
+	for (const credential of credentials) {
+		await acceptSubmission(surveyId, credential.signature, credential.message, { q1: 'a' });
+	}
+	await expect(
+		answerDb.transaction(async (transaction) => {
+			expect(await flushPool(surveyId, transaction)).toBe(2);
+			throw new Error('rollback');
+		})
+	).rejects.toThrow('rollback');
+	expect(await storedCount(surveyId)).toBe(0);
+	for (const credential of credentials) {
+		expect(await submissionState(surveyId, hashOf(credential.signature))).toBe('pooled');
+	}
+	// After a committed passed-transaction flush the caller discards the pool itself.
+	await answerDb.transaction((transaction) => flushPool(surveyId, transaction));
+	discardPool(surveyId);
+	expect(await storedCount(surveyId)).toBe(2);
+	expect(await submissionState(surveyId, hashOf(credentials[0].signature))).toBe('stored');
+});
+
+test('concurrent threshold flushes never write a bundle smaller than three', async () => {
+	const { surveyId, credentials } = await setup(6);
+	for (const credential of credentials.slice(0, 2)) {
+		await acceptSubmission(surveyId, credential.signature, credential.message, { q1: 'a' });
+	}
+	await Promise.all(
+		credentials
+			.slice(2)
+			.map((credential) => acceptSubmission(surveyId, credential.signature, credential.message, { q1: 'b' }))
+	);
+	const groups = await answerDb.execute<{ size: number }>(sql`
+		SELECT count(*)::int AS size FROM responses WHERE survey_id = ${surveyId} GROUP BY xmin::text
+	`);
+	expect(groups.length).toBeGreaterThan(0);
+	for (const group of groups) expect(group.size).toBeGreaterThanOrEqual(3);
+	// Everything is either stored or still waiting in the pool.
+	let waiting = 0;
+	for (const credential of credentials) {
+		if ((await submissionState(surveyId, hashOf(credential.signature))) === 'pooled') waiting++;
+	}
+	expect((await storedCount(surveyId)) + waiting).toBe(6);
+});
+
+test('an entry that is already stored does not count towards the threshold', async () => {
+	const { surveyId, credentials } = await setup(3);
+	for (const credential of credentials.slice(0, 2)) {
+		await acceptSubmission(surveyId, credential.signature, credential.message, { q1: 'a' });
+	}
+	// Stored by a committed passed-transaction flush but still listed in the pool.
+	await answerDb.transaction((transaction) => flushPool(surveyId, transaction));
+	const third = credentials[2];
+	expect(await acceptSubmission(surveyId, third.signature, third.message, { q1: 'a' })).toBe('pooled');
+	expect(await storedCount(surveyId)).toBe(2);
+	expect(await submissionState(surveyId, hashOf(third.signature))).toBe('pooled');
+});
+
+test('threshold flush writes nothing for a survey that is no longer open', async () => {
+	const { surveyId, credentials } = await setup(3);
+	for (const credential of credentials.slice(0, 2)) {
+		await acceptSubmission(surveyId, credential.signature, credential.message, { q1: 'a' });
+	}
+	await answerDb.update(surveys).set({ status: 'closed' }).where(eq(surveys.id, surveyId));
+	// Submission is refused by status; the pooled two stay for the freeze to flush.
+	await expect(
+		acceptSubmission(surveyId, credentials[2].signature, credentials[2].message, { q1: 'a' })
+	).rejects.toThrow('survey not open');
+	expect(await storedCount(surveyId)).toBe(0);
 });

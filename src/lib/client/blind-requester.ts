@@ -16,6 +16,11 @@ type PendingSubmission = {
 	answers: Record<string, unknown>;
 };
 
+// Also kept in memory so a browser without usable localStorage still works within the page
+// lifetime: the signature is issued once per user and cannot be requested again.
+const credentialsInMemory = new Map<string, BlindCredential>();
+const signingInFlight = new Map<string, Promise<BlindCredential>>();
+
 function credentialKey(surveyId: string): string {
 	return `sotto-credential-${surveyId}`;
 }
@@ -27,6 +32,7 @@ function pendingKey(surveyId: string): string {
 // The credential is signed when the survey opens and must survive a page refresh until the answers
 // are submitted. It is useless without answers.
 function saveCredential(surveyId: string, credential: BlindCredential): void {
+	credentialsInMemory.set(surveyId, credential);
 	try {
 		localStorage.setItem(
 			credentialKey(surveyId),
@@ -41,6 +47,8 @@ function saveCredential(surveyId: string, credential: BlindCredential): void {
 }
 
 export function loadCredential(surveyId: string): BlindCredential | null {
+	const inMemory = credentialsInMemory.get(surveyId);
+	if (inMemory) return inMemory;
 	try {
 		const raw = localStorage.getItem(credentialKey(surveyId));
 		if (!raw) return null;
@@ -52,6 +60,7 @@ export function loadCredential(surveyId: string): BlindCredential | null {
 }
 
 function clearCredential(surveyId: string): void {
+	credentialsInMemory.delete(surveyId);
 	try {
 		localStorage.removeItem(credentialKey(surveyId));
 	} catch {
@@ -134,9 +143,19 @@ async function fetchPublicKey(surveyId: string): Promise<CryptoKey> {
 	);
 }
 
-export async function requestBlindSignature(surveyId: string): Promise<BlindCredential> {
+// Concurrent callers (survey form on mount, submission flow) share one request, because a second
+// request would be refused as 'already signed'.
+export function requestBlindSignature(surveyId: string): Promise<BlindCredential> {
 	const existing = loadCredential(surveyId);
-	if (existing) return existing;
+	if (existing) return Promise.resolve(existing);
+	const running = signingInFlight.get(surveyId);
+	if (running) return running;
+	const request = signBlindly(surveyId).finally(() => signingInFlight.delete(surveyId));
+	signingInFlight.set(surveyId, request);
+	return request;
+}
+
+async function signBlindly(surveyId: string): Promise<BlindCredential> {
 
 	const publicKey = await fetchPublicKey(surveyId);
 	const message = crypto.getRandomValues(new Uint8Array(MESSAGE_LENGTH_BYTES));
@@ -166,8 +185,21 @@ export async function submitAnonymous(
 ): Promise<SubmissionState> {
 	savePending(surveyId, { signature, message, answers });
 	clearCredential(surveyId);
-	// Random delay decorrelates the submission time from the signing request.
-	await new Promise((resolve) => setTimeout(resolve, randomBetween(MIN_DELAY_MS, MAX_DELAY_MS)));
+	await waitRandomDelay();
+	return postSubmission(surveyId, signature, message, answers);
+}
+
+// Random delay decorrelates anonymous requests from the authenticated page load and signing.
+function waitRandomDelay(): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, randomBetween(MIN_DELAY_MS, MAX_DELAY_MS)));
+}
+
+async function postSubmission(
+	surveyId: string,
+	signature: Uint8Array,
+	message: Uint8Array,
+	answers: Record<string, unknown>
+): Promise<SubmissionState> {
 	// credentials: 'omit' guarantees no session cookie accompanies the answers.
 	const response = await fetch('/api/submit-anonymous', {
 		method: 'POST',
@@ -208,10 +240,13 @@ export async function resumePendingSubmission(surveyId: string): Promise<void> {
 	const pending = loadPending(surveyId);
 	if (!pending) return;
 	try {
+		// The page load carried the session cookie; waiting keeps this anonymous request from being
+		// matched to it by time.
+		await waitRandomDelay();
 		const state = await fetchSubmissionState(surveyId, pending.signature);
 		if (state === 'stored') clearPending(surveyId);
 		else if (state === 'unknown') {
-			await submitAnonymous(surveyId, pending.signature, pending.message, pending.answers);
+			await postSubmission(surveyId, pending.signature, pending.message, pending.answers);
 		}
 	} catch {
 		// Offline or survey gone: keep the pending copy and try again on the next visit.

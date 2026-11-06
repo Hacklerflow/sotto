@@ -56,19 +56,40 @@ export async function submissionState(
 	return (await isStored(surveyId, signatureHash)) ? 'stored' : 'unknown';
 }
 
-async function writeBundle(
+type PoolEntry = [string, PooledSubmission];
+
+type BundleResult = { written: number; settled: PoolEntry[] };
+
+function poolEntries(surveyId: string): PoolEntry[] {
+	return [...(pools.get(surveyId)?.entries() ?? [])];
+}
+
+function removeFromPool(surveyId: string, bundle: PoolEntry[]): void {
+	const pool = pools.get(surveyId);
+	if (!pool) return;
+	for (const [signatureHash] of bundle) pool.delete(signatureHash);
+	if (pool.size === 0) pools.delete(surveyId);
+}
+
+// Writes the pool's fresh entries (not yet in used_signatures) in one shuffled bundle, but only if
+// there are at least `minimumFresh` of them. Entries found already stored are reported as settled
+// so they can leave the pool. Must run under the survey row lock: only then is "fresh" stable
+// against concurrent flushes, which is what keeps every bundle at the minimum size.
+async function writeFreshBundle(
 	transaction: AnswerDatabaseExecutor,
 	surveyId: string,
-	bundle: [string, PooledSubmission][]
-): Promise<number> {
-	// A concurrent flush may already have written some of these; the row lock makes this check safe.
+	minimumFresh: number
+): Promise<BundleResult> {
+	const bundle = poolEntries(surveyId);
+	if (bundle.length === 0) return { written: 0, settled: [] };
 	const existing = await transaction
 		.select({ signatureHash: usedSignatures.signatureHash })
 		.from(usedSignatures)
 		.where(inArray(usedSignatures.signatureHash, bundle.map(([signatureHash]) => signatureHash)));
 	const alreadyStored = new Set(existing.map((row) => row.signatureHash));
 	const fresh = bundle.filter(([signatureHash]) => !alreadyStored.has(signatureHash));
-	if (fresh.length === 0) return 0;
+	const stale = bundle.filter(([signatureHash]) => alreadyStored.has(signatureHash));
+	if (fresh.length < minimumFresh || fresh.length === 0) return { written: 0, settled: stale };
 
 	await transaction.insert(responses).values(
 		shuffle(fresh).map(([, entry]) => ({
@@ -80,42 +101,41 @@ async function writeBundle(
 	await transaction
 		.insert(usedSignatures)
 		.values(shuffle(fresh).map(([signatureHash]) => ({ surveyId, signatureHash })));
-	return fresh.length;
+	return { written: fresh.length, settled: [...fresh, ...stale] };
 }
 
-function removeFromPool(surveyId: string, bundle: [string, PooledSubmission][]): void {
-	const pool = pools.get(surveyId);
-	if (!pool) return;
-	for (const [signatureHash] of bundle) pool.delete(signatureHash);
-	if (pool.size === 0) pools.delete(surveyId);
+async function flushInOwnTransaction(
+	surveyId: string,
+	minimumFresh: number,
+	requireOpen: boolean
+): Promise<number> {
+	const result = await answerDb.transaction(async (transaction) => {
+		const [locked] = await transaction
+			.select({ status: surveys.status })
+			.from(surveys)
+			.where(eq(surveys.id, surveyId))
+			.for('update');
+		if (!locked || (requireOpen && locked.status !== 'open')) {
+			return { written: 0, settled: [] } satisfies BundleResult;
+		}
+		return writeFreshBundle(transaction, surveyId, minimumFresh);
+	});
+	// Only after the commit: a rollback must keep every answer in the pool.
+	removeFromPool(surveyId, result.settled);
+	return result.written;
 }
 
-// Writes all open answers of a survey in one shuffled bundle. Never checks the survey status:
-// a freeze flushes after closing. Without a passed transaction it locks the survey row itself.
+// Explicit flush: writes every fresh entry of a survey in one shuffled bundle, any size, without
+// checking the survey status (a freeze flushes after closing).
+// With a passed transaction (the freeze) it only writes and leaves the pool untouched, because the
+// caller may still roll back; the caller calls discardPool after its own commit.
+// Without one it takes the survey row lock itself and cleans the pool after its commit.
 export async function flushPool(
 	surveyId: string,
 	transaction?: AnswerDatabaseExecutor
 ): Promise<number> {
-	const pool = pools.get(surveyId);
-	if (!pool || pool.size === 0) return 0;
-	const bundle = [...pool.entries()];
-
-	let written: number;
-	if (transaction) {
-		written = await writeBundle(transaction, surveyId, bundle);
-	} else {
-		written = await answerDb.transaction(async (ownTransaction) => {
-			const [locked] = await ownTransaction
-				.select({ id: surveys.id })
-				.from(surveys)
-				.where(eq(surveys.id, surveyId))
-				.for('update');
-			if (!locked) return 0;
-			return writeBundle(ownTransaction, surveyId, bundle);
-		});
-	}
-	removeFromPool(surveyId, bundle);
-	return written;
+	if (transaction) return (await writeFreshBundle(transaction, surveyId, 1)).written;
+	return flushInOwnTransaction(surveyId, 1, false);
 }
 
 // Checks, validates and pools one answer; the write happens once enough answers are waiting.
@@ -149,6 +169,7 @@ export async function acceptSubmission(
 	});
 
 	if (pool.size < POOL_FLUSH_SIZE) return 'pooled';
-	await flushPool(surveyId);
-	return 'stored';
+	// Re-checked under the row lock: writes only a full bundle of fresh entries of an open survey.
+	await flushInOwnTransaction(surveyId, POOL_FLUSH_SIZE, true);
+	return submissionState(surveyId, signatureHash);
 }
