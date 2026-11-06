@@ -89,7 +89,7 @@
 					</svg>
 				</div>
 				<h3>Gebündelt, dann gelöscht</h3>
-				<p>Identitäten und Antworten liegen in zwei getrennten Datenbanken, ohne Verknüpfung. Antworten werden nur in Bündeln von mindestens 3 gespeichert. Nach dem Einfrieren der Umfrage gibt es keine Rohantworten mehr.</p>
+				<p>Identitäten und Antworten liegen in zwei getrennten Datenbanken, ohne Verknüpfung. Während der Umfrage werden Antworten nur in Bündeln von mindestens 3 gespeichert. Nach dem Einfrieren der Umfrage gibt es keine Rohantworten mehr.</p>
 			</div>
 			<div class="guarantee-card">
 				<div class="guarantee-icon">

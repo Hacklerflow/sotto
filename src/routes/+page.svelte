@@ -6,26 +6,27 @@
 	<section class="hero">
 		<p class="logo">sotto</p>
 		<h1>sotto voce</h1>
-		<p class="tagline">Ehrliche Antworten, kryptografisch geschützt.</p>
+		<p class="tagline">Ehrliche Antworten, bewusst verrauscht veröffentlicht.</p>
 		<p class="intro">
 			Sotto ist eine Open-Source-Plattform für anonyme Gruppenumfragen.
 			Deine Einladung berechtigt dich zu genau einer Antwort — aber die Antwort selbst wird
-			kryptografisch von deiner Identität getrennt.
+			kryptografisch von deiner Identität getrennt. Was Sotto nicht schützt, steht auf der
+			Seite zur Anonymität.
 		</p>
 	</section>
 
 	<section class="features">
 		<div class="feature">
-			<h2>Kryptografische Anonymität</h2>
-			<p>Blinde RSA-Signaturen (RFC 9474) trennen deine Identität von deiner Antwort — mathematisch, nicht durch Versprechen.</p>
+			<h2>Berechtigung getrennt von Antwort</h2>
+			<p>Blinde RSA-Signaturen (RFC 9474) trennen die Berechtigung zu antworten von der Antwort selbst.</p>
 		</div>
 		<div class="feature">
-			<h2>k-Anonymität</h2>
-			<p>Ergebnisse erscheinen erst, wenn genug Menschen teilgenommen haben, damit sich niemand herauslesen lässt.</p>
+			<h2>Bewusst verrauschte Ergebnisse</h2>
+			<p>Veröffentlichte Zahlen sind mit Differential Privacy verrauscht, die Unschärfe steht unter jeder Ansicht. Nach dem Einfrieren der Umfrage werden die Rohantworten gelöscht.</p>
 		</div>
 		<div class="feature">
 			<h2>Getrennte Datenbanken</h2>
-			<p>Identitäten und Antworten liegen in zwei physisch getrennten Datenbanken. Selbst ein Leak verbindet nichts.</p>
+			<p>Identitäten und Antworten liegen in zwei getrennten Datenbanken, ohne Verknüpfung.</p>
 		</div>
 	</section>
 

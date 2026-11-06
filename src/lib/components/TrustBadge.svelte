@@ -1,4 +1,4 @@
-<a class="trust-badge" href="/trust">Kryptographisch anonym — Mehr erfahren</a>
+<a class="trust-badge" href="/trust">Anonym ausgewertet — Mehr erfahren</a>
 
 <style>
 	.trust-badge {

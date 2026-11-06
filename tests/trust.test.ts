@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { render } from '@testing-library/svelte';
 import { expect, test } from 'vitest';
+import LandingPage from '../src/routes/+page.svelte';
 import TrustPage from '../src/routes/trust/+page.svelte';
 import ExpertPage from '../src/routes/trust/expert/+page.svelte';
 import SurveyTrustPage from '../src/routes/survey/[id]/trust/+page.svelte';
@@ -10,7 +11,7 @@ test('TrustBadge links to trust page', () => {
 	const { getByRole } = render(TrustBadge);
 	const link = getByRole('link');
 	expect(link.getAttribute('href')).toBe('/trust');
-	expect(link.textContent).toContain('anonym');
+	expect(link.textContent).toContain('Anonym');
 });
 
 const OBSOLETE_CLAIMS = [/k-Anonymität/, /physisch getrennt/, /mathematisch unmöglich/, /unterdrückt/];
@@ -42,4 +43,22 @@ test('survey trust page shows epsilon', () => {
 	});
 	expect(container.textContent).toContain('4,5');
 	expect(container.textContent).toContain('ε');
+});
+
+test('landing page and badge carry no obsolete claims', () => {
+	const landing = render(LandingPage).container.textContent ?? '';
+	const badge = render(TrustBadge).container.textContent ?? '';
+	for (const text of [landing, badge]) {
+		for (const claim of [...OBSOLETE_CLAIMS, /Kryptographisch/, /nicht durch Versprechen/])
+			expect(text).not.toMatch(claim);
+	}
+	expect(landing).toContain('Differential Privacy');
+	expect(landing).toContain('zwei getrennten Datenbanken');
+});
+
+test('trust texts scope the bundle promise to the running survey', () => {
+	const { container } = render(TrustPage, { props: { data: { buildHash: 'abc' } } } as never);
+	expect(container.textContent).toContain('Während der Umfrage werden Antworten nur in Bündeln');
+	const expert = render(ExpertPage, { props: { data: { buildHash: 'abc' } } });
+	expect(expert.container.textContent).toContain('bei Mehrfachauswahl 2 × Anzahl Optionen');
 });

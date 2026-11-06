@@ -73,9 +73,10 @@
 			gibt ausschließlich Anzahlen zurück, keine Zuordnungen.
 		</p>
 		<p>
-			Eingehende Antworten liegen zunächst im Arbeitsspeicher des Servers (Mix-Pool). Erst wenn
-			mindestens 3 neue vorliegen, schreibt der Server sie als ein Bündel in einer Transaktion
-			in zufälliger Reihenfolge in die Answer-DB. Antworten tragen keinen Zeitstempel. Die
+			Eingehende Antworten liegen zunächst im Arbeitsspeicher des Servers (Mix-Pool). Während der Umfrage schreibt der Server erst, wenn
+			mindestens 3 neue vorliegen, ein Bündel in einer Transaktion in zufälliger Reihenfolge in
+			die Answer-DB. Beim Einfrieren wird der Rest (1 bis 2 Antworten) im selben Schritt
+			geschrieben, ausgewertet und gelöscht. Antworten tragen keinen Zeitstempel. Die
 			Einreichungszeit einer einzelnen Person lässt sich damit nicht mehr ihrer Antwort zuordnen.
 			Startet der Server neu, gehen bis zu 2 noch nicht geschriebene Antworten verloren.
 		</p>
@@ -93,7 +94,8 @@
 			dem ε, das der Ersteller beim Anlegen gewählt hat (2 bis 8, Standard 6) und das unter
 			<code>/survey/&lt;id&gt;/trust</code> steht. Das Budget verteilt sich gleichmäßig auf
 			höchstens 5 Ansichten. Wird eine Person als „ändert ihre Antwort“ verstanden, ändert
-			sich ein Histogramm um höchstens 2; das Rauschen wird danach skaliert.
+			sich ein Histogramm um höchstens 2 (bei Mehrfachauswahl 2 × Anzahl Optionen; bei
+			Gegenüberstellungen das Produkt beider Fragen); das Rauschen wird danach skaliert.
 		</p>
 		<p>
 			Das Rauschen ist ganzzahlig (diskretes Laplace, exakt gesampelt), weil Gleitkomma-Rauschen
