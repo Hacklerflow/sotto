@@ -1,3 +1,5 @@
+import { formatNumber } from '../number-format';
+
 // No free-text question type on purpose: free text can identify respondents.
 export const QUESTION_TYPES = ['number', 'single-choice', 'multi-choice', 'range'] as const;
 export type QuestionType = (typeof QUESTION_TYPES)[number];
@@ -40,6 +42,7 @@ export const EPSILON_MAXIMUM = 8;
 export const EPSILON_DEFAULT = 6;
 export const MAXIMUM_VIEWS = 5;
 export const MAXIMUM_MULTI_CHOICE_OPTIONS = 4;
+export const MAXIMUM_RANGE_SPAN = 1_000_000;
 
 // A size axis is an extra published view, so it counts like a distribution.
 export function countViews(config: Pick<SurveyConfig, 'dimensions' | 'distributions'>): number {
@@ -99,6 +102,10 @@ function validateQuestion(raw: unknown, seenIds: Set<string>): Question {
 		) {
 			throw new Error('number question needs at least two ascending bins');
 		}
+		// Edges like 1000 and 1040 both print as "1k"; the classes would be indistinguishable.
+		if (new Set(bins.map(formatNumber)).size !== bins.length) {
+			throw new Error('bin edges must produce distinct labels');
+		}
 		question.bins = [...bins];
 	}
 	if (type === 'range') {
@@ -111,6 +118,8 @@ function validateQuestion(raw: unknown, seenIds: Set<string>): Question {
 		) {
 			throw new Error('range questions need min < max');
 		}
+		// Keeps the noise sampler's argument below its 2^32 limit.
+		if (range.max - range.min > MAXIMUM_RANGE_SPAN) throw new Error(`range must span at most ${MAXIMUM_RANGE_SPAN}`);
 		question.range = { min: range.min, max: range.max };
 	}
 	return question;

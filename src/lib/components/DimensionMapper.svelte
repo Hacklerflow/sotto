@@ -21,6 +21,9 @@
 		dimensions.splice(index, 1);
 	}
 
+	// A size axis is only meaningful for range questions (integer bounds are checked on save).
+	const sizeQuestions = $derived(questions.filter((question) => question.type === 'range'));
+
 	function questionText(id: string): string {
 		return questions.find((question) => question.id === id)?.text || id;
 	}
@@ -69,7 +72,7 @@
 					}}
 				>
 					<option value="">Keine</option>
-					{#each questions as question (question.id)}
+					{#each sizeQuestions as question (question.id)}
 						<option value={question.id}>{question.text || question.id}</option>
 					{/each}
 				</select>

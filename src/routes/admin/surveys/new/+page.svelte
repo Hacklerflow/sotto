@@ -1,9 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { adminFetch } from '../../../../lib/client/admin-session';
-	import DimensionMapper from '../../../../lib/components/DimensionMapper.svelte';
-	import QuestionEditor from '../../../../lib/components/QuestionEditor.svelte';
-	import { validateSurveyConfig, type Dimension, type Question, type SurveyConfig } from '../../../../lib/types/survey';
+	import SurveyBuilder from '../../../../lib/components/SurveyBuilder.svelte';
+	import { EPSILON_DEFAULT, validateSurveyConfig, type Dimension, type Question, type SurveyConfig } from '../../../../lib/types/survey';
 
 	interface Group {
 		id: string;
@@ -18,6 +17,8 @@
 	let title = $state('');
 	let questions = $state<Question[]>([]);
 	let dimensions = $state<Dimension[]>([]);
+	let distributions = $state<string[]>([]);
+	let epsilon = $state(EPSILON_DEFAULT);
 	let selectedGroupId = $state('');
 	let groups = $state<Group[]>([]);
 	let errorMessage = $state('');
@@ -40,13 +41,24 @@
 		}));
 	}
 
+	// SvelteKit error responses carry the validation message as { message }.
+	async function serverMessage(response: Response): Promise<string> {
+		const body: unknown = await response.json().catch(() => null);
+		if (typeof body === 'object' && body !== null && 'message' in body) {
+			return `Fehler ${response.status}: ${String(body.message)}`;
+		}
+		return `Fehler ${response.status}`;
+	}
+
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		errorMessage = '';
 		const draft = {
 			questions: cleanQuestions(),
 			dimensions: $state.snapshot(dimensions),
-			visualizations: $state.snapshot(dimensions).map((_, dimensionIndex) => ({ dimensionIndex }))
+			visualizations: $state.snapshot(dimensions).map((_, dimensionIndex) => ({ dimensionIndex })),
+			distributions: $state.snapshot(distributions),
+			epsilon
 		};
 		if (title.trim() === '') {
 			errorMessage = 'Titel fehlt.';
@@ -73,7 +85,7 @@
 				errorMessage =
 					surveyResponse.status === 401
 						? 'Admin-Secret ungültig. Bitte abmelden und neu eingeben.'
-						: `Fehler ${surveyResponse.status}`;
+						: await serverMessage(surveyResponse);
 				return;
 			}
 			const survey: { id: string } = await surveyResponse.json();
@@ -156,13 +168,9 @@
 				</p>
 			{/if}
 
-			<QuestionEditor bind:questions />
-			<DimensionMapper {questions} bind:dimensions />
+			<SurveyBuilder bind:questions bind:dimensions bind:distributions bind:epsilon {submitting} />
 
 			{#if errorMessage}<p class="error" role="alert">{errorMessage}</p>{/if}
-			<button type="submit" class="submit-btn" disabled={submitting}>
-				{submitting ? 'Wird erstellt …' : 'Umfrage erstellen & einladen'}
-			</button>
 		</form>
 	</main>
 {/if}
@@ -232,21 +240,6 @@
 	.error {
 		color: var(--color-accent);
 		font-weight: 600;
-	}
-	.submit-btn {
-		justify-self: start;
-		padding: 12px 28px;
-		background: var(--color-primary);
-		color: var(--color-bg);
-		border: none;
-		border-radius: 8px;
-		font-weight: 700;
-		font-size: inherit;
-		cursor: pointer;
-	}
-	.submit-btn:disabled {
-		opacity: 0.4;
-		cursor: not-allowed;
 	}
 	.success-text {
 		color: var(--color-muted);

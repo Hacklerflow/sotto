@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Question, QuestionType } from '../types/survey';
+	import { MAXIMUM_MULTI_CHOICE_OPTIONS, type Question, type QuestionType } from '../types/survey';
 
 	let { questions = $bindable() }: { questions: Question[] } = $props();
 
@@ -24,16 +24,41 @@
 		questions.splice(index, 1);
 	}
 
+	// Raw text per question so a trailing comma survives while typing.
+	let binTexts = $state<Record<string, string>>({});
+
 	function changeType(question: Question, type: QuestionType) {
 		question.type = type;
 		if (type === 'single-choice' || type === 'multi-choice') question.options ??= ['', ''];
 		else delete question.options;
+		if (type === 'multi-choice' && question.options) {
+			question.options = question.options.slice(0, MAXIMUM_MULTI_CHOICE_OPTIONS);
+		}
+		if (type === 'number') question.bins ??= [];
+		else delete question.bins;
 		if (type === 'range') question.range ??= { min: 1, max: 10 };
 		else delete question.range;
 	}
 
-	function setOptions(question: Question, value: string) {
-		question.options = value.split('\n');
+	function setOptions(question: Question, field: HTMLTextAreaElement) {
+		const lines = field.value.split('\n');
+		// The fifth option of a multi-choice question is locked out.
+		if (question.type === 'multi-choice' && lines.length > MAXIMUM_MULTI_CHOICE_OPTIONS) {
+			question.options = lines.slice(0, MAXIMUM_MULTI_CHOICE_OPTIONS);
+			field.value = question.options.join('\n');
+			return;
+		}
+		question.options = lines;
+	}
+
+	function setBins(question: Question, text: string) {
+		binTexts[question.id] = text;
+		question.bins = text
+			.split(',')
+			.map((part) => part.trim())
+			.filter((part) => part !== '')
+			.map(Number)
+			.filter((value) => Number.isFinite(value));
 	}
 </script>
 
@@ -66,14 +91,29 @@
 					<textarea
 						rows="4"
 						value={(question.options ?? []).join('\n')}
-						oninput={(event) => setOptions(question, event.currentTarget.value)}
+						oninput={(event) => setOptions(question, event.currentTarget)}
 					></textarea>
+					{#if question.type === 'multi-choice'}
+						<span class="field-hint">Höchstens {MAXIMUM_MULTI_CHOICE_OPTIONS} Optionen.</span>
+					{/if}
 				</label>
 			{/if}
 			{#if question.type === 'number' || question.type === 'range'}
 				<label class="field">
 					<span class="label-text">Einheit (optional)</span>
 					<input type="text" bind:value={question.unit} placeholder="z.B. %" />
+				</label>
+			{/if}
+			{#if question.type === 'number'}
+				<label class="field">
+					<span class="label-text">Klassengrenzen (kommagetrennt)</span>
+					<input
+						type="text"
+						value={binTexts[question.id] ?? (question.bins ?? []).join(', ')}
+						oninput={(event) => setBins(question, event.currentTarget.value)}
+						placeholder="z.B. 0, 30, 60, 100"
+					/>
+					<span class="field-hint">Mindestens zwei aufsteigende Werte. Aus ihnen entstehen die Klassen der Auswertung.</span>
 				</label>
 			{/if}
 			{#if question.type === 'range' && question.range}
@@ -143,6 +183,10 @@
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
+		color: var(--color-muted);
+	}
+	.field-hint {
+		font-size: var(--font-size-small);
 		color: var(--color-muted);
 	}
 	input,

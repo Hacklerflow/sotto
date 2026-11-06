@@ -28,6 +28,7 @@ import {
 	responses,
 	usedSignatures
 } from '../drizzle/answer-schema';
+import { validateSurveyConfig } from '../src/lib/types/survey';
 
 const MEMBER_COUNT = 30;
 const suite = RSABSSA.SHA384.PSS.Deterministic();
@@ -211,8 +212,14 @@ const surveyConfig = {
 		{ dimensionIndex: 2 },
 		{ dimensionIndex: 3 },
 		{ dimensionIndex: 4 }
-	]
+	],
+	// Five dimensions already use the full view budget, so no extra distributions.
+	distributions: [] as string[],
+	epsilon: 6
 };
+
+// Fails early if the demo config drifts away from what the server accepts.
+validateSurveyConfig(surveyConfig);
 
 // --- 30 diverse artist archetypes ---
 

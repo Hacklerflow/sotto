@@ -31,6 +31,7 @@ import {
 	responses,
 	usedSignatures
 } from '../drizzle/answer-schema';
+import { validateSurveyConfig } from '../src/lib/types/survey';
 
 // --- Config ---
 const MEMBER_COUNT = 12;
@@ -154,8 +155,12 @@ async function main() {
 			{ xAxis: 'zufriedenheit', yAxis: 'workload', chartType: 'scatter' },
 			{ xAxis: 'zufriedenheit', yAxis: 'zusammenarbeit', chartType: 'scatter' }
 		],
-		visualizations: [{ dimensionIndex: 0 }, { dimensionIndex: 1 }]
+		visualizations: [{ dimensionIndex: 0 }, { dimensionIndex: 1 }],
+		distributions: ['kommunikation', 'remote'],
+		epsilon: 6
 	};
+	// Fails early if the demo config drifts away from what the server accepts.
+	validateSurveyConfig(surveyConfig);
 
 	console.log('Erstelle Umfrage …');
 	const [survey] = await answerDb

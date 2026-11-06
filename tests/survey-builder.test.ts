@@ -1,4 +1,7 @@
+// @vitest-environment jsdom
+import { render } from '@testing-library/svelte';
 import { expect, test } from 'vitest';
+import SurveyBuilder from '../src/lib/components/SurveyBuilder.svelte';
 import { countViews, validateSurveyConfig, type Question } from '../src/lib/types/survey';
 
 const valid: Record<string, unknown> & { questions: Question[] } = {
@@ -182,4 +185,55 @@ test('countViews counts size axes as extra views', () => {
 			dimensions: [{ xAxis: 'q1', yAxis: 'q3', sizeAxis: 'q2', chartType: 'bubble' }]
 		})
 	).toBe(4);
+});
+
+test('rejects ranges spanning more than one million', () => {
+	const wide = valid.questions.map((question) =>
+		question.id === 'q2' ? { ...question, range: { min: 0, max: 1_000_001 } } : question
+	);
+	expect(() => validateSurveyConfig({ ...valid, questions: wide })).toThrow(
+		'range must span at most 1000000'
+	);
+	const edge = valid.questions.map((question) =>
+		question.id === 'q2' ? { ...question, range: { min: 0, max: 1_000_000 } } : question
+	);
+	expect(() => validateSurveyConfig({ ...valid, questions: edge })).not.toThrow();
+});
+
+test('rejects number bins whose formatted labels collide', () => {
+	const colliding = valid.questions.map((question) =>
+		question.id === 'q1' ? { ...question, bins: [1000, 1040] } : question
+	);
+	expect(() => validateSurveyConfig({ ...valid, questions: colliding })).toThrow(
+		'bin edges must produce distinct labels'
+	);
+});
+
+const choiceQuestions: Question[] = [
+	{ id: 'q1', text: 'A', type: 'single-choice', options: ['x', 'y'] }
+];
+
+function renderBuilder(distributions: string[]) {
+	return render(SurveyBuilder, {
+		props: { questions: choiceQuestions, dimensions: [], distributions, epsilon: 6 }
+	});
+}
+
+function saveButton(view: ReturnType<typeof renderBuilder>): HTMLButtonElement {
+	return view.getByRole('button', { name: /Umfrage erstellen/ }) as HTMLButtonElement;
+}
+
+test('view counter blocks saving above five views', () => {
+	const view = renderBuilder(['q1', 'q1', 'q1', 'q1', 'q1', 'q1']);
+	expect(view.getByText('6 von 5 Ansichten')).toBeTruthy();
+	expect(saveButton(view).disabled).toBe(true);
+});
+
+test('view counter blocks saving at zero views and allows one to five', () => {
+	const zero = renderBuilder([]);
+	expect(saveButton(zero).disabled).toBe(true);
+	zero.unmount();
+	const one = renderBuilder(['q1']);
+	expect(one.getByText('1 von 5 Ansichten')).toBeTruthy();
+	expect(saveButton(one).disabled).toBe(false);
 });

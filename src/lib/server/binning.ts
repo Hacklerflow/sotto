@@ -1,3 +1,4 @@
+import { formatNumber } from '../number-format';
 import type { Question } from '../types/survey';
 
 export type AnswerValue = number | string | string[];
@@ -5,15 +6,6 @@ export type Answers = Record<string, AnswerValue>;
 
 export function isNumericQuestion(question: Question): boolean {
 	return question.type === 'number' || question.type === 'range';
-}
-
-function formatNumber(value: number): string {
-	const rounded = Math.round(value * 100) / 100;
-	if (Math.abs(rounded) >= 1_000_000) return `${+(rounded / 1_000_000).toFixed(1)}M`;
-	if (Math.abs(rounded) >= 10_000) return `${+(rounded / 1_000).toFixed(1)}k`;
-	if (Math.abs(rounded) >= 1_000) return `${+(rounded / 1_000).toFixed(1)}k`;
-	if (Number.isInteger(rounded)) return String(rounded);
-	return String(rounded);
 }
 
 const RANGE_CLASS_COUNT = 4;
