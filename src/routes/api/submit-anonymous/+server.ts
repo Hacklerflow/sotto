@@ -8,7 +8,8 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 // Anonymous by design: this handler never reads cookies or the session, only the signed payload.
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
-	const rate = checkRateLimit(`submit:${getClientAddress()}`, 10);
+	// Generous: a whole group behind one NAT may submit within the same minute.
+	const rate = checkRateLimit(`submit:${getClientAddress()}`, 60);
 	if (!rate.allowed) {
 		return json({ error: 'Too many requests' }, {
 			status: 429,
