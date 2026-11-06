@@ -77,11 +77,19 @@ docker compose -f docker-compose.prod.yml exec sotto-answer-db \
 ## Architektur
 
 ```
-Hostinger TLS-Proxy (443) → nginx (80) → sotto-web (3100)
-                                            ├── sotto-identity-db (intern)
-                                            └── sotto-answer-db (intern)
+hetzner2: nginx + certbot (443) → sotto-web (3100)
+                                    ├── sotto-identity-db (intern)
+                                    └── sotto-answer-db (intern)
 ```
 
-- Kein Caddy: Hostinger managed TLS
+- Kein Caddy: TLS über nginx + certbot auf hetzner2
 - Datenbanken nur intern erreichbar (kein Port-Mapping nach außen)
 - Web-Container nur auf localhost:3100 (kein direkter Zugriff)
+
+## Anonymitätsmodell v2: Betriebsanforderungen
+
+- Differential Privacy: ε pro Umfrage (2 bis 8, Standard 6), Ergebnisse mit ±-Angabe. Antworten werden im Server-Speicher gesammelt und ab 3 offenen Antworten gebündelt geschrieben. Beim Einfrieren (mind. 10 Antworten) werden Rohantworten, benutzte Signaturen und Signing-Grants gelöscht. Die Namen der Eingeladenen sind sichtbar.
+- Nur ein Server-Prozess (`sotto-web` nicht skalieren): der Pool offener Antworten liegt im Arbeitsspeicher, ein Neustart verliert offene Antworten (Clients senden erneut).
+- `ADDRESS_HEADER=X-Real-IP` ist in `docker-compose.prod.yml` gesetzt und nötig, weil nginx davor sitzt.
+- nginx: `access_log off` für Sotto (steht in `deploy/nginx-sotto.conf`), sonst entstehen Zeitstempel pro Request.
+- Der DB-User der Answer-DB braucht Rechte für `VACUUM`/`CHECKPOINT`; `POSTGRES_USER` des postgres-Images ist Superuser und hat sie.

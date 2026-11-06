@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { eq, getTableColumns } from 'drizzle-orm';
 import { RSABSSA } from '@cloudflare/blindrsa-ts';
 import { answerDb } from '../../src/lib/server/answer-db';
 import { identityDb } from '../../src/lib/server/identity-db';
@@ -10,17 +11,23 @@ import {
 	type Invitation
 } from '../../src/lib/server/invitations';
 import { blindSign, getSurveyPublicKey } from '../../src/lib/server/blind-signer';
-import { acceptSubmission, flushPool } from '../../src/lib/server/mix-pool';
-import { checkThreshold } from '../../src/lib/server/threshold';
-import { freezeResults } from '../../src/lib/server/aggregator';
+import { acceptSubmission, clearPoolForTests, POOL_FLUSH_SIZE } from '../../src/lib/server/mix-pool';
+import { POST as freezeEndpoint } from '../../src/routes/api/admin/surveys/[id]/freeze/+server';
 import { loadSurveyResults } from '../../src/lib/server/results';
-import { responses } from '../../drizzle/answer-schema';
-import { invitations, signingGrants, users } from '../../drizzle/identity-schema';
+import {
+	responses,
+	resultSnapshots,
+	surveyPublicKeys,
+	surveys,
+	usedSignatures
+} from '../../drizzle/answer-schema';
+import { invitations, signingGrants } from '../../drizzle/identity-schema';
 import { base64ToBytes } from '../../src/lib/encoding';
 import type { Survey, SurveyConfig } from '../../src/lib/types/survey';
 
 const INVITED_COUNT = 15;
-const RESPONDING_COUNT = 12;
+const SIGNING_COUNT = 12;
+const SUBMITTING_COUNT = 11;
 const suite = RSABSSA.SHA384.PSS.Deterministic();
 
 const testConfig: SurveyConfig = {
@@ -29,9 +36,12 @@ const testConfig: SurveyConfig = {
 		{ id: 'income', text: 'Einkommen', type: 'number', bins: [0, 25000, 50000, 75000] },
 		{ id: 'channel', text: 'Kanal', type: 'single-choice', options: ['Gallery', 'Online'] }
 	],
-	dimensions: [{ xAxis: 'age', yAxis: 'income', chartType: 'scatter' }],
+	dimensions: [
+		{ xAxis: 'age', yAxis: 'income', chartType: 'scatter' },
+		{ xAxis: 'channel', yAxis: 'age', chartType: 'bar' }
+	],
 	visualizations: [],
-	distributions: [],
+	distributions: ['channel'],
 	epsilon: 6
 };
 
@@ -64,8 +74,11 @@ async function obtainCredential(surveyId: string, userId: string) {
 
 let survey: Survey;
 let issued: Invitation[];
+let credentials: { signature: Uint8Array; message: Uint8Array }[];
 
 beforeAll(async () => {
+	clearPoolForTests();
+	process.env.ADMIN_SECRET = 'e2e-secret';
 	survey = await createSurvey('E2E Survey', testConfig);
 	const emails = Array.from({ length: INVITED_COUNT }, (_, index) => `e2e-${survey.id}-${index}@example.test`);
 	issued = await createInvitations(
@@ -79,50 +92,112 @@ afterAll(async () => {
 	await identityDb.$client.end();
 });
 
-test('full flow: create survey, invite, respond anonymously, view results', async () => {
+function callFreeze(surveyId: string) {
+	const request = new Request('http://localhost', {
+		method: 'POST',
+		headers: { authorization: 'Bearer e2e-secret' }
+	});
+	return freezeEndpoint({ request, params: { id: surveyId } } as Parameters<typeof freezeEndpoint>[0]);
+}
+
+async function storedResponseCount(surveyId: string): Promise<number> {
+	return (await answerDb.select().from(responses).where(eq(responses.surveyId, surveyId))).length;
+}
+
+test('full flow: 15 invited with names, 12 sign, 11 submit through the pool, freeze', async () => {
 	expect(issued).toHaveLength(INVITED_COUNT);
 
-	for (const [index, invitation] of issued.slice(0, RESPONDING_COUNT).entries()) {
+	const storedInvitations = await identityDb
+		.select()
+		.from(invitations)
+		.where(eq(invitations.surveyId, survey.id));
+	expect(storedInvitations.map((row) => row.name).sort()).toEqual(
+		Array.from({ length: INVITED_COUNT }, (_, index) => `Teilnehmer ${index}`).sort()
+	);
+
+	credentials = [];
+	for (const invitation of issued.slice(0, SIGNING_COUNT)) {
 		const { userId, surveyId } = await redeemInvitation(invitation.token);
 		expect(surveyId).toBe(survey.id);
-		const { signature, message } = await obtainCredential(survey.id, userId);
-		await acceptSubmission(survey.id, signature, message, answersFor(index));
+		credentials.push(await obtainCredential(survey.id, userId));
 	}
-	// 12 is divisible by the pool size, but flush explicitly so the test does not depend on it.
-	await flushPool(survey.id);
+	expect(await identityDb.select().from(signingGrants).where(eq(signingGrants.surveyId, survey.id))).toHaveLength(
+		SIGNING_COUNT
+	);
 
-	const progress = await getSurveyProgress(survey.id);
-	expect(progress).toEqual({ invited: INVITED_COUNT, responded: RESPONDING_COUNT });
+	// The pool writes only whole bundles of POOL_FLUSH_SIZE: stored count moves 0,0,3,3,3,6,...
+	for (const [index, { signature, message }] of credentials.slice(0, SUBMITTING_COUNT).entries()) {
+		const state = await acceptSubmission(survey.id, signature, message, answersFor(index));
+		const submitted = index + 1;
+		const expectedStored = Math.floor(submitted / POOL_FLUSH_SIZE) * POOL_FLUSH_SIZE;
+		expect(state).toBe(submitted === expectedStored ? 'stored' : 'pooled');
+		expect(await storedResponseCount(survey.id)).toBe(expectedStored);
+	}
+	// 9 stored, 2 still in the pool.
+	expect(await storedResponseCount(survey.id)).toBe(9);
+	expect(await getSurveyProgress(survey.id)).toEqual({ invited: INVITED_COUNT, responded: 9 });
 
-	const threshold = await checkThreshold(survey.id);
-	expect(threshold.met).toBe(true);
-	expect(threshold.responseCount).toBe(RESPONDING_COUNT);
+	const response = await callFreeze(survey.id);
+	expect(response.status).toBe(200);
+	const { snapshot } = await response.json();
+	const data = snapshot.aggregatedData;
+	expect(data.responseCount).toBe(SUBMITTING_COUNT);
+	expect(data.epsilon).toBe(6);
+	expect(data.dimensions).toHaveLength(2);
+	expect(data.categories).toHaveLength(1);
+	for (const view of [...data.dimensions, ...data.categories]) {
+		expect(typeof view.plusMinus).toBe('number');
+		expect(view.plusMinus).toBeGreaterThan(0);
+	}
 
-	const snapshot = await freezeResults(survey.id);
-	expect(snapshot.aggregatedData).toBeDefined();
-	expect(snapshot.aggregatedData.responseCount).toBe(RESPONDING_COUNT);
+	// Raw rows, redeemed signatures and signing grants are gone after the freeze.
+	expect(await storedResponseCount(survey.id)).toBe(0);
+	expect(
+		await answerDb.select().from(usedSignatures).where(eq(usedSignatures.surveyId, survey.id))
+	).toHaveLength(0);
+	expect(
+		await identityDb.select().from(signingGrants).where(eq(signingGrants.surveyId, survey.id))
+	).toHaveLength(0);
+	expect(await getSurveyProgress(survey.id)).toEqual({ invited: INVITED_COUNT, responded: SUBMITTING_COUNT });
 
 	// Same loader the results page uses (+page.server.ts).
 	const results = await loadSurveyResults(survey.id);
-	expect(results.state).not.toBe('not-found');
-	expect(results.state).not.toBe('waiting');
-}, 15_000);
+	expect(results.state).toBe('ready');
+	if (results.state === 'ready') expect(results.aggregatedData.responseCount).toBe(SUBMITTING_COUNT);
+}, 30_000);
 
-test('responses cannot be linked to users via any DB query', async () => {
-	const grants = await identityDb.select().from(signingGrants);
-	const identityRows = [
-		...grants,
-		...(await identityDb.select().from(users)),
-		...(await identityDb.select().from(invitations))
-	];
-	const answerRows = await answerDb.select().from(responses);
-	expect(answerRows.length).toBeGreaterThanOrEqual(RESPONDING_COUNT);
-
-	const identityValues = new Set(identityRows.flatMap((row) => Object.values(row).map(String)));
-	for (const row of answerRows) {
-		expect(identityValues.has(row.id)).toBe(false);
-		expect(identityValues.has(row.blindSignature)).toBe(false);
+test('answer side holds nothing that links responses to users, independent of other surveys', async () => {
+	// Schema level: no answer table has a column that could carry a person, a token or a moment.
+	const forbidden = /user|email|name|token|invit|grant|created|updated|time|order|sequence/i;
+	const answerTables = { surveys, responses, surveyPublicKeys, usedSignatures };
+	for (const [tableName, table] of Object.entries(answerTables)) {
+		for (const column of Object.values(getTableColumns(table))) {
+			expect(column.name, `${tableName}.${column.name}`).not.toMatch(forbidden);
+		}
 	}
-	// signing_grants holds no reference to what was signed.
-	expect(Object.keys(grants[0] ?? { userId: 0, surveyId: 0 }).sort()).toEqual(['surveyId', 'userId']);
+	// result_snapshots is stamped only at publication of the aggregate, never per answer.
+	expect(Object.keys(getTableColumns(resultSnapshots)).sort()).toEqual(['data', 'frozenAt', 'id', 'surveyId']);
+
+	// Data level, for this survey only: no raw rows or redeemed signatures survive the freeze,
+	// and the identity side keeps no signing grants.
+	expect(await storedResponseCount(survey.id)).toBe(0);
+	expect(
+		await answerDb.select().from(usedSignatures).where(eq(usedSignatures.surveyId, survey.id))
+	).toHaveLength(0);
+	expect(
+		await identityDb.select().from(signingGrants).where(eq(signingGrants.surveyId, survey.id))
+	).toHaveLength(0);
+
+	// The snapshot contains only aggregates: no invitation id, e-mail, name or signature leaks in.
+	const [snapshotRow] = await answerDb
+		.select()
+		.from(resultSnapshots)
+		.where(eq(resultSnapshots.surveyId, survey.id));
+	const serialized = JSON.stringify(snapshotRow.data);
+	for (const invitation of issued) {
+		expect(serialized).not.toContain(invitation.id);
+		expect(serialized).not.toContain(invitation.email);
+		expect(serialized).not.toContain(invitation.name);
+		expect(serialized).not.toContain(invitation.token);
+	}
 });

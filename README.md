@@ -16,8 +16,10 @@ Sotto does not rely on trust. It uses **Blind RSA Signatures** (RFC 9474, RSABSS
 Additional guarantees:
 
 - **Dual databases.** Identities and answers live in two physically separate PostgreSQL instances with no foreign keys or shared connection.
-- **k-Anonymity.** Results appear only after a minimum number of responses. Rare answer combinations are binned before aggregation.
-- **Frozen snapshots.** Results are computed once and served as immutable snapshots.
+- **Differential privacy.** The survey creator picks an ε per survey (2 to 8 in steps of 0.5, default 6) when creating it. Published results are noised accordingly and shown with a ± margin. There is no cell suppression and no export.
+- **Pooled writes.** While a survey runs, answers are held in server memory and written to the answer database only in bundles of at least 3, in shuffled order, so the database holds no per-answer timing.
+- **Raw answers are deleted at freeze.** Freezing requires at least 10 stored answers. It writes the noised snapshot, then deletes the raw responses, the used signatures and the signing grants.
+- **Invitee names are visible.** The creator enters a name per invitee and everyone in the survey can see who was invited. That a person was invited is not hidden, only which answer is theirs.
 
 See [`/trust`](src/routes/trust/+page.svelte) for the plain-language explanation and [`/trust/expert`](src/routes/trust/expert/+page.svelte) for the full technical architecture.
 
@@ -76,6 +78,13 @@ Docker Compose starts four services:
 - **sotto-caddy** — Caddy reverse proxy (ports 80/443). Automatic TLS when `SOTTO_DOMAIN` is a real domain.
 
 The two database services are on separate Docker networks (`identity-net`, `answer-net`). The web app is the only service connected to both.
+
+### Operational requirements
+
+- **One server process.** The pool of open answers lives in the memory of the web process. Do not run several instances or a cluster. A restart loses open answers; clients notice via the status endpoint and resubmit.
+- **`ADDRESS_HEADER=X-Real-IP`** behind a reverse proxy, so the app reads the client address from the proxy header (set in `docker-compose.prod.yml`).
+- **`access_log off`** for the Sotto site in nginx (see `deploy/nginx-sotto.conf`); access logs would add per-request timing next to the pooled writes.
+- **Database rights.** The answer database user needs the rights for `VACUUM` and `CHECKPOINT` after a freeze. The `postgres` image's `POSTGRES_USER` is a superuser and has them.
 
 ### Backups
 
