@@ -24,16 +24,5 @@ test('threshold not met with fewer than 10 responses', async () => {
 test('threshold met with sufficient responses', async () => {
 	await insertAnswers(surveyId, plainAnswers(30));
 	const result = await checkThreshold(surveyId);
-	expect(result.met).toBe(true);
-	expect(result.warnings).toEqual([]);
-});
-
-test('threshold warns about quasi-identifiable combinations', async () => {
-	await insertAnswers(surveyId, [
-		...plainAnswers(24),
-		{ age: 60, income: 200000, channel: 'Gallery' }
-	]);
-	const result = await checkThreshold(surveyId);
-	expect(result.met).toBe(true);
-	expect(result.warnings.some((warning) => warning.includes('rare combination'))).toBe(true);
+	expect(result).toEqual({ met: true, responseCount: 30, requiredCount: 10 });
 });

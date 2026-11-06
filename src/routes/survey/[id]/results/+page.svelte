@@ -3,7 +3,6 @@
 	import { resumePendingSubmission } from '../../../../lib/client/blind-requester';
 	import TrustBadge from '../../../../lib/components/TrustBadge.svelte';
 	import HeroNumber from '../../../../lib/components/HeroNumber.svelte';
-	import InsightCard from '../../../../lib/components/InsightCard.svelte';
 	import SankeyChart from '../../../../lib/components/charts/SankeyChart.svelte';
 	import ScatterChart from '../../../../lib/components/charts/ScatterChart.svelte';
 	import BubbleChart from '../../../../lib/components/charts/BubbleChart.svelte';
@@ -20,13 +19,6 @@
 
 	function questionText(questions: { id: string; text: string }[], id: string): string {
 		return questions.find((question) => question.id === id)?.text ?? id;
-	}
-
-	function insightType(correlation: number): 'strong-correlation' | 'weak-correlation' | null {
-		const strength = Math.abs(correlation);
-		if (strength >= 0.5) return 'strong-correlation';
-		if (strength >= 0.2) return 'weak-correlation';
-		return null;
 	}
 </script>
 
@@ -95,27 +87,6 @@
 					<DistributionBar {distribution} />
 				</section>
 			{/each}
-		{/if}
-
-		{#if aggregatedData.dimensions.some((dimension) => dimension.correlation !== null && insightType(dimension.correlation))}
-			<section class="insights-section">
-				<h2>Erkenntnisse</h2>
-				{#each aggregatedData.dimensions as dimension (dimension.index)}
-					{#if dimension.correlation !== null && insightType(dimension.correlation)}
-						<InsightCard
-							title="{questionText(config.questions, dimension.xAxis)} und {questionText(
-								config.questions,
-								dimension.yAxis
-							)}"
-							detail={dimension.correlation > 0
-								? 'Höhere Werte gehen tendenziell mit höheren Werten einher.'
-								: 'Höhere Werte gehen tendenziell mit niedrigeren Werten einher.'}
-							type={insightType(dimension.correlation) ?? 'weak-correlation'}
-							correlation={dimension.correlation}
-						/>
-					{/if}
-				{/each}
-			</section>
 		{/if}
 	</main>
 {/if}
@@ -204,15 +175,6 @@
 		border-radius: 12px;
 	}
 	.empty {
-		color: var(--color-muted);
-	}
-	.insights-section {
-		margin: var(--space-4) 0;
-	}
-	.insights-section h2 {
-		font-size: var(--font-size-h5);
-		text-transform: uppercase;
-		letter-spacing: 0.05em;
 		color: var(--color-muted);
 	}
 	.trust {

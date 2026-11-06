@@ -15,10 +15,7 @@ export const POST: RequestHandler = async ({ request, params }) => {
 	if (!threshold.met)
 		return json({ error: 'Anonymity threshold not met', threshold }, { status: 409 });
 	try {
-		return json({
-			snapshot: await freezeResults(params.id),
-			warnings: threshold.warnings
-		});
+		return json({ snapshot: await freezeResults(params.id) });
 	} catch (caught) {
 		if (caught instanceof AlreadyFrozenError) {
 			return json({ error: 'Survey already frozen' }, { status: 409 });

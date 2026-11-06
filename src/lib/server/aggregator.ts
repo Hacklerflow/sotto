@@ -1,21 +1,11 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql, type SQL } from 'drizzle-orm';
 import { answerDb } from './answer-db';
-import { resultSnapshots, surveys } from '../../../drizzle/answer-schema';
-import type { ChartType, Question } from '../types/survey';
-import {
-	buildLabeler,
-	isNumericQuestion,
-	type Answers
-} from './binning';
+import { responses, resultSnapshots, surveys, usedSignatures } from '../../../drizzle/answer-schema';
+import { countViews, type ChartType, type Question, type SurveyConfig } from '../types/survey';
+import { buildLabeler, labelsForQuestion, type Answers } from './binning';
+import { noiseInterval90, sampleDiscreteLaplace } from './differential-privacy';
+import { discardPool, flushPool } from './mix-pool';
 import { loadSurveyForAggregation, MINIMUM_RESPONSES } from './threshold';
-
-const MINIMUM_GROUP_SIZE = 3;
-
-function roundToSignificantDigits(value: number, digits: number): number {
-	if (value === 0 || !Number.isFinite(value)) return value;
-	const magnitude = 10 ** (Math.floor(Math.log10(Math.abs(value))) - digits + 1);
-	return Math.round(value / magnitude) * magnitude;
-}
 
 export type AggregatedPoint = {
 	x: string;
@@ -33,22 +23,21 @@ export type AggregatedDimension = {
 	sizeAxis?: string;
 	points: AggregatedPoint[];
 	flows?: AggregatedFlow[];
-	correlation: number | null;
-	suppressedCells: number;
+	plusMinus: number;
 };
 
 export type CategoryDistribution = {
 	questionId: string;
 	questionText: string;
 	entries: { label: string; count: number }[];
-	suppressedCount: number;
+	plusMinus: number;
 };
 
 export type AggregatedData = {
 	responseCount: number;
+	epsilon: number;
 	dimensions: AggregatedDimension[];
 	categories: CategoryDistribution[];
-	suppressedCategories: string[];
 };
 
 export type ResultSnapshot = {
@@ -58,223 +47,188 @@ export type ResultSnapshot = {
 	aggregatedData: AggregatedData;
 };
 
-export function pearsonCorrelation(pairs: [number, number][]): number | null {
-	if (pairs.length < 2) return null;
-	const meanX = pairs.reduce((sum, [x]) => sum + x, 0) / pairs.length;
-	const meanY = pairs.reduce((sum, [, y]) => sum + y, 0) / pairs.length;
-	let covariance = 0;
-	let varianceX = 0;
-	let varianceY = 0;
-	for (const [x, y] of pairs) {
-		covariance += (x - meanX) * (y - meanY);
-		varianceX += (x - meanX) ** 2;
-		varianceY += (y - meanY) ** 2;
-	}
-	if (varianceX === 0 || varianceY === 0) return null;
-	return Math.round((covariance / Math.sqrt(varianceX * varianceY)) * 1000) / 1000;
+// The budget epsilon is split evenly over all published views. A statistic with sensitivity Δ
+// then needs noise with rate (epsilon / views) / Δ = 2·epsilon / (2·views·Δ); epsilon is a
+// multiple of 0.5, so 2·epsilon keeps the rate an integer fraction for the exact sampler.
+type NoiseBudget = { rateNumerator: number; viewCount: number };
+
+function noiseBudget(config: SurveyConfig): NoiseBudget {
+	return { rateNumerator: 2 * config.epsilon, viewCount: countViews(config) };
 }
 
-// Suppression is per question: a rare option in one question must not hide it elsewhere.
-function suppressionKey(questionId: string, option: string): string {
-	return `${questionId}:${option}`;
+function rateDenominator(budget: NoiseBudget, sensitivity: number): number {
+	return 2 * budget.viewCount * sensitivity;
 }
 
-// Categorical options chosen fewer than MINIMUM_GROUP_SIZE times are suppressed.
-function findSuppressedCategories(
-	questions: Question[],
+function addNoise(budget: NoiseBudget, sensitivity: number, value: number): number {
+	return value + sampleDiscreteLaplace(budget.rateNumerator, rateDenominator(budget, sensitivity));
+}
+
+function plusMinusFor(budget: NoiseBudget, sensitivity: number): number {
+	return noiseInterval90(budget.rateNumerator, rateDenominator(budget, sensitivity));
+}
+
+// How many labels one person can contribute per question: a multi-choice answer may tick every option.
+export function viewSensitivity(question: Question): number {
+	return question.type === 'multi-choice' ? (question.options?.length ?? 1) : 1;
+}
+
+function findQuestion(config: SurveyConfig, id: string): Question {
+	const question = config.questions.find((candidate) => candidate.id === id);
+	if (!question) throw new Error(`unknown question id: ${id}`);
+	return question;
+}
+
+// Deduplicated so a repeated option can never count one person twice beyond the sensitivity.
+function labelsOf(labeler: (answers: Answers) => string[] | null, response: Answers): string[] | null {
+	const labels = labeler(response);
+	return labels ? [...new Set(labels)] : null;
+}
+
+// Offset above the range minimum, clamped and rounded so one person moves a sum by at most max − min.
+// A missing value contributes nothing, like the minimum.
+function sizeOffset(question: Question, response: Answers): number {
+	const { min, max } = question.range ?? { min: 0, max: 0 };
+	const value = response[question.id];
+	if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+	return Math.round(Math.min(max, Math.max(min, value))) - min;
+}
+
+type GridCell = { x: string; y: string; count: number; offsetSum: number };
+
+function cellKey(x: string, y: string): string {
+	return JSON.stringify([x, y]);
+}
+
+// The full grid of fixed labels, so empty cells exist and get noise like every other cell.
+function tallyGrid(
+	xQuestion: Question,
+	yQuestion: Question,
+	sizeQuestion: Question | undefined,
 	answers: Answers[]
-): { suppressed: Set<string>; suppressedOptions: Set<string> } {
-	const suppressed = new Set<string>();
-	const suppressedOptions = new Set<string>();
-	for (const question of questions) {
-		if (isNumericQuestion(question)) continue;
-		const counts = new Map<string, number>();
-		for (const response of answers) {
-			const value = response[question.id];
-			const chosen = typeof value === 'string' ? [value] : Array.isArray(value) ? value : [];
-			for (const option of chosen)
-				counts.set(String(option), (counts.get(String(option)) ?? 0) + 1);
+): GridCell[] {
+	const grid = new Map<string, GridCell>();
+	for (const x of labelsForQuestion(xQuestion)) {
+		for (const y of labelsForQuestion(yQuestion)) {
+			grid.set(cellKey(x, y), { x, y, count: 0, offsetSum: 0 });
 		}
-		for (const [option, count] of counts) {
-			if (count < MINIMUM_GROUP_SIZE) {
-				suppressed.add(suppressionKey(question.id, option));
-				suppressedOptions.add(option);
+	}
+	const xLabeler = buildLabeler(xQuestion);
+	const yLabeler = buildLabeler(yQuestion);
+	for (const response of answers) {
+		const xLabels = labelsOf(xLabeler, response);
+		const yLabels = labelsOf(yLabeler, response);
+		if (!xLabels || !yLabels) continue;
+		const offset = sizeQuestion ? sizeOffset(sizeQuestion, response) : 0;
+		for (const x of xLabels) {
+			for (const y of yLabels) {
+				const cell = grid.get(cellKey(x, y));
+				if (!cell) continue;
+				cell.count += 1;
+				cell.offsetSum += offset;
 			}
 		}
 	}
-	return { suppressed, suppressedOptions };
+	return [...grid.values()];
 }
 
-type CrossTabCell = { x: string; y: string; count: number };
+// Noisy sum divided by the cell's noisy count; the division and the clamping to the range are
+// post-processing and cost no budget.
+function noisyMean(
+	budget: NoiseBudget,
+	sizeQuestion: Question,
+	sumSensitivity: number,
+	cell: GridCell,
+	noisyCount: number
+): number {
+	const { min, max } = sizeQuestion.range ?? { min: 0, max: 0 };
+	const noisySum = addNoise(budget, sumSensitivity, cell.offsetSum);
+	const mean = Math.round(min + Math.max(0, noisySum) / Math.max(1, noisyCount));
+	return Math.min(max, mean);
+}
 
-// Label for "question not answered". Such cells, and cells with a suppressed option, still count
-// towards the published category totals, so they take part in suppression but are never shown.
-const UNANSWERED = '\u0000unanswered';
+function aggregateDimension(
+	config: SurveyConfig,
+	budget: NoiseBudget,
+	answers: Answers[],
+	index: number
+): AggregatedDimension {
+	const dimension = config.dimensions[index];
+	const xQuestion = findQuestion(config, dimension.xAxis);
+	const yQuestion = findQuestion(config, dimension.yAxis);
+	const sizeQuestion = dimension.sizeAxis ? findQuestion(config, dimension.sizeAxis) : undefined;
+	const cellsPerPerson = viewSensitivity(xQuestion) * viewSensitivity(yQuestion);
+	const countSensitivity = 2 * cellsPerPerson;
+	const sizeRange = sizeQuestion?.range ? sizeQuestion.range.max - sizeQuestion.range.min : 0;
+	const sumSensitivity = 2 * sizeRange * cellsPerPerson;
 
-// Primary suppression hides cells below the minimum. Row and column totals stay derivable
-// (category counts, bin sizes), so a line with exactly one hidden cell would give that cell
-// away by subtraction. Hide the smallest visible cell of such a line until no line is left
-// with a single hidden cell.
-export function applySecondarySuppression<Cell extends CrossTabCell>(
-	cells: Cell[],
-	minimum: number,
-	alwaysHidden: (cell: Cell) => boolean = () => false
-): Cell[] {
-	const hidden = new Set(cells.filter((cell) => cell.count < minimum || alwaysHidden(cell)));
-	let changed = hidden.size > 0;
-	while (changed) {
-		changed = false;
-		for (const axis of ['x', 'y'] as const) {
-			const lines = new Map<string, Cell[]>();
-			for (const cell of cells) lines.set(cell[axis], [...(lines.get(cell[axis]) ?? []), cell]);
-			for (const lineCells of lines.values()) {
-				if (lineCells.filter((cell) => hidden.has(cell)).length !== 1) continue;
-				const smallestVisible = lineCells
-					.filter((cell) => !hidden.has(cell))
-					.sort((a, b) => a.count - b.count)[0];
-				if (!smallestVisible) continue;
-				hidden.add(smallestVisible);
-				changed = true;
-			}
-		}
+	const points: AggregatedPoint[] = [];
+	for (const cell of tallyGrid(xQuestion, yQuestion, sizeQuestion, answers)) {
+		const count = Math.max(0, addNoise(budget, countSensitivity, cell.count));
+		if (count === 0) continue;
+		const point: AggregatedPoint = { x: cell.x, y: cell.y, count };
+		if (sizeQuestion) point.size = noisyMean(budget, sizeQuestion, sumSensitivity, cell, count);
+		points.push(point);
 	}
-	return cells.filter((cell) => !hidden.has(cell));
-}
 
-function aggregate(
-	config: Awaited<ReturnType<typeof loadSurveyForAggregation>>['config'],
-	answers: Answers[]
-): AggregatedData {
-	const { suppressed, suppressedOptions } = findSuppressedCategories(config.questions, answers);
-	const findQuestion = (id: string): Question => {
-		const question = config.questions.find((candidate) => candidate.id === id);
-		if (!question) throw new Error(`unknown question id: ${id}`);
-		return question;
+	const result: AggregatedDimension = {
+		index,
+		chartType: dimension.chartType,
+		xAxis: dimension.xAxis,
+		yAxis: dimension.yAxis,
+		points,
+		plusMinus: plusMinusFor(budget, countSensitivity)
 	};
+	if (dimension.sizeAxis) result.sizeAxis = dimension.sizeAxis;
+	if (dimension.chartType === 'sankey') {
+		result.flows = points.map((point) => ({
+			source: point.x,
+			target: point.y,
+			count: point.count
+		}));
+	}
+	return result;
+}
 
-	const dimensions = config.dimensions.map((dimension, index): AggregatedDimension => {
-		const xQuestion = findQuestion(dimension.xAxis);
-		const yQuestion = findQuestion(dimension.yAxis);
-		const sizeQuestion = dimension.sizeAxis ? findQuestion(dimension.sizeAxis) : undefined;
-		const xLabeler = buildLabeler(xQuestion);
-		const yLabeler = buildLabeler(yQuestion);
-
-		const cells = new Map<string, { x: string; y: string; count: number; sizes: number[] }>();
-		for (const response of answers) {
-			const xLabels = xLabeler(response);
-			const yLabels = yLabeler(response);
-			if (!xLabels && !yLabels) continue;
-			const sizeValue = sizeQuestion ? response[sizeQuestion.id] : undefined;
-			for (const x of xLabels ?? [UNANSWERED]) {
-				for (const y of yLabels ?? [UNANSWERED]) {
-					const key = JSON.stringify([x, y]);
-					const cell = cells.get(key) ?? { x, y, count: 0, sizes: [] };
-					cell.count += 1;
-					if (typeof sizeValue === 'number') cell.sizes.push(sizeValue);
-					cells.set(key, cell);
-				}
-			}
-		}
-
-		const allCells = [...cells.values()];
-		const visibleCells = applySecondarySuppression(
-			allCells,
-			MINIMUM_GROUP_SIZE,
-			(cell) =>
-				cell.x === UNANSWERED ||
-				cell.y === UNANSWERED ||
-				suppressed.has(suppressionKey(xQuestion.id, cell.x)) ||
-				suppressed.has(suppressionKey(yQuestion.id, cell.y))
-		);
-		const suppressedCells = allCells.filter(
-			(cell) => cell.x !== UNANSWERED && cell.y !== UNANSWERED
-		).length - visibleCells.length;
-		const points: AggregatedPoint[] = [];
-		for (const cell of visibleCells) {
-			const point: AggregatedPoint = {
-				x: cell.x,
-				y: cell.y,
-				count: cell.count
-			};
-			// A mean over fewer than k values would expose them; two significant digits blunt
-			// recovery of one value by someone who knows the others.
-			if (cell.sizes.length >= MINIMUM_GROUP_SIZE) {
-				point.size = roundToSignificantDigits(
-					cell.sizes.reduce((sum, size) => sum + size, 0) / cell.sizes.length,
-					2
-				);
-			}
-			points.push(point);
-		}
-
-		let correlation: number | null = null;
-		if (isNumericQuestion(xQuestion) && isNumericQuestion(yQuestion)) {
-			const pairs: [number, number][] = [];
-			for (const response of answers) {
-				const x = response[xQuestion.id];
-				const y = response[yQuestion.id];
-				if (typeof x === 'number' && typeof y === 'number') pairs.push([x, y]);
-			}
-			// Few pairs make the coefficient a near-exact fingerprint of individual answers.
-			const coefficient = pairs.length >= MINIMUM_RESPONSES ? pearsonCorrelation(pairs) : null;
-			correlation = coefficient === null ? null : Math.round(coefficient * 100) / 100;
-		}
-
-		const result: AggregatedDimension = {
-			index,
-			chartType: dimension.chartType,
-			xAxis: dimension.xAxis,
-			yAxis: dimension.yAxis,
-			points,
-			correlation,
-			suppressedCells
-		};
-		if (dimension.sizeAxis) result.sizeAxis = dimension.sizeAxis;
-		if (dimension.chartType === 'sankey') {
-			result.flows = points.map((point) => ({
-				source: point.x,
-				target: point.y,
-				count: point.count
-			}));
-		}
-		return result;
-	});
-
-	const categories: CategoryDistribution[] = [];
-	for (const question of config.questions) {
-		if (isNumericQuestion(question)) continue;
-		const counts = new Map<string, number>();
-		for (const response of answers) {
-			const value = response[question.id];
-			const chosen = typeof value === 'string' ? [value] : Array.isArray(value) ? value : [];
-			for (const option of chosen)
-				counts.set(String(option), (counts.get(String(option)) ?? 0) + 1);
-		}
-		const entries: { label: string; count: number }[] = [];
-		let suppressedCount = 0;
-		for (const [option, count] of counts) {
-			if (suppressed.has(suppressionKey(question.id, option))) {
-				suppressedCount += count;
-			} else {
-				entries.push({ label: option, count });
-			}
-		}
-		entries.sort((a, b) => b.count - a.count);
-		if (entries.length > 0) {
-			categories.push({
-				questionId: question.id,
-				questionText: question.text,
-				entries,
-				suppressedCount
-			});
+// Every label of the question is published in fixed order, zero or not, so the shape of the
+// output reveals nothing about which options were chosen.
+function aggregateDistribution(
+	question: Question,
+	budget: NoiseBudget,
+	answers: Answers[]
+): CategoryDistribution {
+	const labels = labelsForQuestion(question);
+	const counts = new Map(labels.map((label) => [label, 0]));
+	const labeler = buildLabeler(question);
+	for (const response of answers) {
+		for (const label of labelsOf(labeler, response) ?? []) {
+			const current = counts.get(label);
+			if (current !== undefined) counts.set(label, current + 1);
 		}
 	}
+	const sensitivity = 2 * viewSensitivity(question);
+	return {
+		questionId: question.id,
+		questionText: question.text,
+		entries: labels.map((label) => ({
+			label,
+			count: Math.max(0, addNoise(budget, sensitivity, counts.get(label) ?? 0))
+		})),
+		plusMinus: plusMinusFor(budget, sensitivity)
+	};
+}
 
+function aggregate(config: SurveyConfig, answers: Answers[]): AggregatedData {
+	const budget = noiseBudget(config);
 	return {
 		responseCount: answers.length,
-		dimensions,
-		categories,
-		suppressedCategories: [...suppressedOptions].sort()
+		epsilon: config.epsilon,
+		dimensions: config.dimensions.map((_, index) =>
+			aggregateDimension(config, budget, answers, index)
+		),
+		categories: config.distributions.map((questionId) =>
+			aggregateDistribution(findQuestion(config, questionId), budget, answers)
+		)
 	};
 }
 
@@ -284,11 +238,39 @@ export class AlreadyFrozenError extends Error {
 	}
 }
 
+// Deleted rows stay in table pages and the WAL until vacuumed and checkpointed.
+const RECLAIM_STEPS: { name: string; statement: SQL }[] = [
+	{ name: 'VACUUM responses', statement: sql`VACUUM responses` },
+	{ name: 'VACUUM used_signatures', statement: sql`VACUUM used_signatures` },
+	{ name: 'CHECKPOINT', statement: sql`CHECKPOINT` }
+];
+
+function errorCode(error: unknown): string {
+	if (typeof error === 'object' && error !== null && 'code' in error) {
+		return typeof error.code === 'string' ? ` (${error.code})` : '';
+	}
+	return '';
+}
+
+// Runs outside any transaction (VACUUM cannot run inside one). A failure leaves the freeze valid;
+// the log line names only the step and the SQL state, never answer data.
+async function reclaimDeletedAnswers(surveyId: string): Promise<void> {
+	for (const step of RECLAIM_STEPS) {
+		try {
+			await answerDb.execute(step.statement);
+		} catch (error) {
+			console.error(`freeze cleanup for survey ${surveyId}: ${step.name} failed${errorCode(error)}`);
+		}
+	}
+}
+
 // One snapshot per survey, and freezing closes the survey, so two snapshots at n and n+1
-// responses can never be diffed to recover a single answer. The status update runs first
-// and takes the survey row lock, serializing concurrent freezes; any throw rolls it back.
+// responses can never be diffed to recover a single answer. The status update runs first and
+// takes the survey row lock, serializing concurrent freezes and threshold flushes; any throw
+// rolls everything back and leaves the pool untouched. Noise is drawn here once and stored;
+// raw answers and used signatures go in the same transaction.
 export async function freezeResults(surveyId: string): Promise<ResultSnapshot> {
-	return answerDb.transaction(async (transaction) => {
+	const snapshot = await answerDb.transaction(async (transaction) => {
 		const closed = await transaction
 			.update(surveys)
 			.set({ status: 'closed' })
@@ -300,6 +282,7 @@ export async function freezeResults(surveyId: string): Promise<ResultSnapshot> {
 			.from(resultSnapshots)
 			.where(eq(resultSnapshots.surveyId, surveyId));
 		if (existing.length > 0) throw new AlreadyFrozenError();
+		await flushPool(surveyId, transaction);
 		const { config, answers } = await loadSurveyForAggregation(surveyId, transaction);
 		if (answers.length < MINIMUM_RESPONSES) throw new Error('anonymity threshold not met');
 		const aggregatedData = aggregate(config, answers);
@@ -308,6 +291,8 @@ export async function freezeResults(surveyId: string): Promise<ResultSnapshot> {
 			.values({ surveyId, data: aggregatedData })
 			.returning();
 		await transaction.update(surveys).set({ thresholdMet: true }).where(eq(surveys.id, surveyId));
+		await transaction.delete(responses).where(eq(responses.surveyId, surveyId));
+		await transaction.delete(usedSignatures).where(eq(usedSignatures.surveyId, surveyId));
 		return {
 			id: row.id,
 			surveyId,
@@ -315,4 +300,7 @@ export async function freezeResults(surveyId: string): Promise<ResultSnapshot> {
 			aggregatedData
 		};
 	});
+	discardPool(surveyId);
+	await reclaimDeletedAnswers(surveyId);
+	return snapshot;
 }

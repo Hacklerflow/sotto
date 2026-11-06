@@ -20,8 +20,7 @@ const dimension: AggregatedDimension = {
 		{ source: 'Gallery', target: 'High', count: 6 },
 		{ source: 'Online', target: 'High', count: 4 }
 	],
-	correlation: null,
-	suppressedCells: 0
+	plusMinus: 0
 };
 
 test('HeroNumber renders value prominently with context', () => {

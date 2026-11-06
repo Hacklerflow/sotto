@@ -5,8 +5,7 @@
 
 	const maxCount = $derived(Math.max(1, ...distribution.entries.map((entry) => entry.count)));
 	const total = $derived(
-		distribution.entries.reduce((sum, entry) => sum + entry.count, 0) +
-			distribution.suppressedCount
+		distribution.entries.reduce((sum, entry) => sum + entry.count, 0)
 	);
 </script>
 
@@ -23,9 +22,6 @@
 			<span class="count">{entry.count}</span>
 		</div>
 	{/each}
-	{#if distribution.suppressedCount > 0}
-		<p class="suppressed">{distribution.suppressedCount} Antworten aus Datenschutzgründen ausgeblendet.</p>
-	{/if}
 </div>
 
 <style>
@@ -70,11 +66,6 @@
 		font-weight: 700;
 		text-align: right;
 		font-variant-numeric: tabular-nums;
-	}
-	.suppressed {
-		font-size: var(--font-size-small);
-		color: var(--color-muted);
-		margin: 4px 0 0;
 	}
 	@media (max-width: 600px) {
 		.label {
