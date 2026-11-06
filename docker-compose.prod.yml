@@ -10,6 +10,8 @@ services:
       ANSWER_DB_URL: postgres://sotto:${ANSWER_DB_PASSWORD:?Set ANSWER_DB_PASSWORD}@sotto-answer-db:5432/sotto_answer
       ADMIN_SECRET: ${ADMIN_SECRET:?Set ADMIN_SECRET}
       ORIGIN: https://sotto.iriskohlweiss.com
+      # nginx sets X-Real-IP; without this getClientAddress() returns the proxy address for everyone.
+      ADDRESS_HEADER: X-Real-IP
     ports:
       - "127.0.0.1:3100:3000"
     depends_on:

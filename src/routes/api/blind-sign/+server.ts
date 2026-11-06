@@ -8,16 +8,17 @@ import { checkRateLimit } from '../../../lib/server/rate-limit';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BLINDED_MESSAGE_LENGTH_BYTES = 256;
 
-export const POST: RequestHandler = async ({ request, cookies, getClientAddress }) => {
-	const rate = checkRateLimit(`blind-sign:${getClientAddress()}`, 5);
+export const POST: RequestHandler = async ({ request, cookies }) => {
+	const session = await getSession(cookies);
+	if (!session) error(401, 'Unauthorized');
+	// Per user, not per IP: signing is authenticated, and behind a proxy many participants can share an address.
+	const rate = checkRateLimit(`blind-sign:${session.userId}`, 5);
 	if (!rate.allowed) {
 		return json({ error: 'Too many requests' }, {
 			status: 429,
 			headers: { 'Retry-After': String(Math.ceil(rate.retryAfterMs / 1000)) }
 		});
 	}
-	const session = await getSession(cookies);
-	if (!session) error(401, 'Unauthorized');
 	const body: unknown = await request.json().catch(() => null);
 	if (typeof body !== 'object' || body === null) error(400, 'Invalid JSON body');
 	const { surveyId, blindedMessage } = body as { surveyId?: unknown; blindedMessage?: unknown };
