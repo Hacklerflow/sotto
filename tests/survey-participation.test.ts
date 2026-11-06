@@ -14,12 +14,14 @@ import type { SurveyConfig } from '../src/lib/types/survey';
 
 const config: SurveyConfig = {
 	questions: [
-		{ id: 'q1', text: 'Annual income', type: 'number', unit: 'EUR' },
+		{ id: 'q1', text: 'Annual income', type: 'number', unit: 'EUR', bins: [0, 50000, 100000] },
 		{ id: 'q2', text: 'Primary channel', type: 'single-choice', options: ['Gallery', 'Online', 'Direct'] },
 		{ id: 'q3', text: 'Satisfaction', type: 'range', range: { min: 1, max: 10 } }
 	],
 	dimensions: [],
-	visualizations: []
+	visualizations: [],
+	distributions: ['q2'],
+	epsilon: 6
 };
 
 afterEach(() => {
@@ -57,7 +59,9 @@ test('multi-choice collects a list of options', async () => {
 	const multi: SurveyConfig = {
 		questions: [{ id: 'm', text: 'Pick', type: 'multi-choice', options: ['a', 'b', 'c'] }],
 		dimensions: [],
-		visualizations: []
+		visualizations: [],
+		distributions: ['m'],
+		epsilon: 6
 	};
 	const { getByRole } = render(SurveyForm, { config: multi, onsubmit });
 	await fireEvent.click(getByRole('checkbox', { name: 'a' }));

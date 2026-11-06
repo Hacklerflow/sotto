@@ -36,9 +36,11 @@ async function submitAs(surveyId: string, userId: string, publicKey: CryptoKey, 
 
 test('stored responses carry no insertion order: one shared xmin, shuffled physical order', async () => {
 	const survey = await createSurvey('Order', {
-		questions: [{ id: 'marker', text: 'Marker', type: 'number' }],
+		questions: [{ id: 'marker', text: 'Marker', type: 'number', bins: [0, 50, 100] }],
 		dimensions: [],
-		visualizations: []
+		visualizations: [],
+		distributions: ['marker'],
+		epsilon: 6
 	});
 	const publicKey = await importPublicKey((await getSurveyPublicKey(survey.id)) as string);
 	const participantCount = 20;
@@ -174,10 +176,12 @@ test('bubble size needs at least k values and is rounded', async () => {
 		questions: [
 			{ id: 'group', text: 'Group', type: 'single-choice', options: ['A', 'B'] },
 			{ id: 'kind', text: 'Kind', type: 'single-choice', options: ['p', 'q'] },
-			{ id: 'amount', text: 'Amount', type: 'number' }
+			{ id: 'amount', text: 'Amount', type: 'range', range: { min: 0, max: 100000 } }
 		],
 		dimensions: [{ xAxis: 'group', yAxis: 'kind', sizeAxis: 'amount', chartType: 'bubble' }],
-		visualizations: []
+		visualizations: [],
+		distributions: [],
+		epsilon: 6
 	});
 	await insertAnswers(survey.id, [
 		// Cell A/p: four respondents, only one gave an amount.
@@ -229,7 +233,9 @@ test('duplicate multi-choice values count once', async () => {
 		{
 			questions: [{ id: 'tags', text: 'Tags', type: 'multi-choice', options: ['A', 'B'] }],
 			dimensions: [],
-			visualizations: []
+			visualizations: [],
+			distributions: ['tags'],
+			epsilon: 6
 		}
 	);
 	expect(validated.tags).toEqual(['A', 'B']);

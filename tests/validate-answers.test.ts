@@ -9,7 +9,9 @@ const config: SurveyConfig = {
 		{ id: 'q4', text: 'Score', type: 'range', range: { min: 1, max: 10 } }
 	],
 	dimensions: [],
-	visualizations: []
+	visualizations: [],
+	distributions: [],
+	epsilon: 6
 };
 
 describe('validateAnswers', () => {

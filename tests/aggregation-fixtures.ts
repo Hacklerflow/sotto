@@ -4,15 +4,17 @@ import type { SurveyConfig } from '../src/lib/types/survey';
 
 export const config: SurveyConfig = {
 	questions: [
-		{ id: 'age', text: 'Age', type: 'number' },
-		{ id: 'income', text: 'Income', type: 'number' },
+		{ id: 'age', text: 'Age', type: 'number', bins: [0, 25, 50, 75] },
+		{ id: 'income', text: 'Income', type: 'number', bins: [0, 25000, 50000, 75000] },
 		{ id: 'channel', text: 'Channel', type: 'single-choice', options: ['Gallery', 'Online', 'rare_category'] }
 	],
 	dimensions: [
 		{ xAxis: 'age', yAxis: 'income', chartType: 'scatter' },
 		{ xAxis: 'channel', yAxis: 'age', chartType: 'bar' }
 	],
-	visualizations: []
+	visualizations: [],
+	distributions: [],
+	epsilon: 6
 };
 
 export async function createTestSurvey(): Promise<string> {

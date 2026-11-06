@@ -10,8 +10,15 @@ import {
 } from '../src/lib/server/invitations';
 import { surveyCreators } from '../drizzle/identity-schema';
 import { responses, surveys } from '../drizzle/answer-schema';
+import type { SurveyConfig } from '../src/lib/types/survey';
 
-const defaultConfig = { questions: [], dimensions: [], visualizations: [] };
+const defaultConfig: SurveyConfig = {
+	questions: [{ id: 'q1', text: 'Q1', type: 'single-choice', options: ['a', 'b'] }],
+	dimensions: [],
+	visualizations: [],
+	distributions: ['q1'],
+	epsilon: 6
+};
 
 afterAll(async () => {
 	await identityDb.$client.end();

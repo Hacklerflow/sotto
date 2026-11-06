@@ -24,12 +24,14 @@ const suite = RSABSSA.SHA384.PSS.Deterministic();
 
 const testConfig: SurveyConfig = {
 	questions: [
-		{ id: 'age', text: 'Alter', type: 'number' },
-		{ id: 'income', text: 'Einkommen', type: 'number' },
+		{ id: 'age', text: 'Alter', type: 'number', bins: [0, 25, 50, 75] },
+		{ id: 'income', text: 'Einkommen', type: 'number', bins: [0, 25000, 50000, 75000] },
 		{ id: 'channel', text: 'Kanal', type: 'single-choice', options: ['Gallery', 'Online'] }
 	],
 	dimensions: [{ xAxis: 'age', yAxis: 'income', chartType: 'scatter' }],
-	visualizations: []
+	visualizations: [],
+	distributions: [],
+	epsilon: 6
 };
 
 function answersFor(index: number): Record<string, unknown> {

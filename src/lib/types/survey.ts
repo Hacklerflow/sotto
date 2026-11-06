@@ -12,6 +12,7 @@ export type Question = {
 	options?: string[];
 	unit?: string;
 	range?: { min: number; max: number };
+	bins?: number[];
 };
 
 export type Dimension = {
@@ -30,7 +31,21 @@ export type SurveyConfig = {
 	questions: Question[];
 	dimensions: Dimension[];
 	visualizations: Visualization[];
+	distributions: string[];
+	epsilon: number;
 };
+
+export const EPSILON_MINIMUM = 2;
+export const EPSILON_MAXIMUM = 8;
+export const EPSILON_DEFAULT = 6;
+export const MAXIMUM_VIEWS = 5;
+export const MAXIMUM_MULTI_CHOICE_OPTIONS = 4;
+
+// A size axis is an extra published view, so it counts like a distribution.
+export function countViews(config: Pick<SurveyConfig, 'dimensions' | 'distributions'>): number {
+	const sizeAxes = config.dimensions.filter((dimension) => dimension.sizeAxis !== undefined).length;
+	return config.distributions.length + config.dimensions.length + sizeAxes;
+}
 
 export type Survey = {
 	id: string;
@@ -65,11 +80,26 @@ function validateQuestion(raw: unknown, seenIds: Set<string>): Question {
 		) {
 			throw new Error('choice questions need at least two options');
 		}
+		if (type === 'multi-choice' && options.length > MAXIMUM_MULTI_CHOICE_OPTIONS) {
+			throw new Error(`multi-choice questions allow at most ${MAXIMUM_MULTI_CHOICE_OPTIONS} options`);
+		}
 		question.options = options.map(String);
 	}
 	if (type === 'number' && raw.unit !== undefined) {
 		if (typeof raw.unit !== 'string') throw new Error('unit must be a string');
 		question.unit = raw.unit;
+	}
+	if (type === 'number') {
+		const bins = raw.bins;
+		if (
+			!Array.isArray(bins) ||
+			bins.length < 2 ||
+			!bins.every((bound) => typeof bound === 'number' && Number.isFinite(bound)) ||
+			!bins.every((bound, index) => index === 0 || bound > bins[index - 1])
+		) {
+			throw new Error('number question needs at least two ascending bins');
+		}
+		question.bins = [...bins];
 	}
 	if (type === 'range') {
 		const range = raw.range;
@@ -152,6 +182,17 @@ export function validateSurveyConfig(config: unknown): SurveyConfig {
 				throw new Error(`unknown question id: ${String(reference)}`);
 			}
 		}
+		if (dimension.sizeAxis !== undefined) {
+			const sizeQuestion = questions.find((question) => question.id === dimension.sizeAxis);
+			if (
+				sizeQuestion?.type !== 'range' ||
+				!sizeQuestion.range ||
+				!Number.isInteger(sizeQuestion.range.min) ||
+				!Number.isInteger(sizeQuestion.range.max)
+			) {
+				throw new Error('size axis must be a range question with integer bounds');
+			}
+		}
 		const normalized: Dimension = {
 			xAxis: dimension.xAxis as string,
 			yAxis: dimension.yAxis as string,
@@ -178,5 +219,29 @@ export function validateSurveyConfig(config: unknown): SurveyConfig {
 		return normalized;
 	});
 
-	return { questions, dimensions, visualizations };
+	const rawDistributions = config.distributions ?? [];
+	if (!Array.isArray(rawDistributions)) throw new Error('distributions must be an array');
+	const distributions = rawDistributions.map((reference) => {
+		if (typeof reference !== 'string' || !ids.has(reference)) {
+			throw new Error(`unknown question id: ${String(reference)}`);
+		}
+		return reference;
+	});
+
+	const epsilon = config.epsilon ?? EPSILON_DEFAULT;
+	if (
+		typeof epsilon !== 'number' ||
+		!Number.isFinite(epsilon) ||
+		epsilon < EPSILON_MINIMUM ||
+		epsilon > EPSILON_MAXIMUM ||
+		!Number.isInteger(epsilon * 2)
+	) {
+		throw new Error('epsilon must be between 2 and 8 in steps of 0.5');
+	}
+
+	const viewCount = countViews({ dimensions, distributions });
+	if (viewCount < 1) throw new Error('at least one view required');
+	if (viewCount > MAXIMUM_VIEWS) throw new Error(`at most ${MAXIMUM_VIEWS} views per survey`);
+
+	return { questions, dimensions, visualizations, distributions, epsilon };
 }

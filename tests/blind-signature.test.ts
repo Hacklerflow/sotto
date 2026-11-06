@@ -34,7 +34,9 @@ async function setup() {
 	const survey = await createSurvey('Blind', {
 		questions: [{ id: 'q1', text: 'Q1', type: 'single-choice', options: ['x', 'a', 'b'] }],
 		dimensions: [],
-		visualizations: []
+		visualizations: [],
+		distributions: ['q1'],
+		epsilon: 6
 	});
 	const [invite] = await createInvitations(survey.id, [`blind-${survey.id}@test.com`]);
 	const { userId } = await redeemInvitation(invite.token);

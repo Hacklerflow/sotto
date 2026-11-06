@@ -1,14 +1,16 @@
 import { expect, test } from 'vitest';
-import { validateSurveyConfig } from '../src/lib/types/survey';
+import { countViews, validateSurveyConfig, type Question } from '../src/lib/types/survey';
 
-const valid = {
+const valid: Record<string, unknown> & { questions: Question[] } = {
 	questions: [
-		{ id: 'q1', text: 'Age', type: 'number' },
+		{ id: 'q1', text: 'Age', type: 'number', bins: [0, 30, 60] },
 		{ id: 'q2', text: 'Income', type: 'range', range: { min: 0, max: 10 } },
 		{ id: 'q3', text: 'Pick', type: 'single-choice', options: ['a', 'b'] }
 	],
-	dimensions: [{ xAxis: 'q1', yAxis: 'q2', sizeAxis: 'q3', chartType: 'bubble' }],
-	visualizations: [{ dimensionIndex: 0 }]
+	dimensions: [{ xAxis: 'q1', yAxis: 'q3', sizeAxis: 'q2', chartType: 'bubble' }],
+	visualizations: [{ dimensionIndex: 0 }],
+	distributions: ['q3'],
+	epsilon: 6
 };
 
 test('accepts a valid config', () => {
@@ -29,7 +31,7 @@ test('rejects free-text question type', () => {
 
 test('dimension references must match question ids', () => {
 	const config = {
-		questions: [{ id: 'q1', text: 'Age', type: 'number' }],
+		questions: [{ id: 'q1', text: 'Age', type: 'number', bins: [0, 30, 60] }],
 		dimensions: [{ xAxis: 'q1', yAxis: 'q_nonexistent', chartType: 'scatter' }]
 	};
 	expect(() => validateSurveyConfig(config)).toThrow('unknown question id');
@@ -38,20 +40,20 @@ test('dimension references must match question ids', () => {
 test('size axis must match a question id', () => {
 	const config = {
 		...valid,
-		dimensions: [{ xAxis: 'q1', yAxis: 'q2', sizeAxis: 'nope', chartType: 'bubble' }]
+		dimensions: [{ xAxis: 'q1', yAxis: 'q3', sizeAxis: 'nope', chartType: 'bubble' }]
 	};
 	expect(() => validateSurveyConfig(config)).toThrow('unknown question id');
 });
 
 test('rejects invalid chart type, duplicate ids, bad choice and range questions', () => {
 	expect(() =>
-		validateSurveyConfig({ ...valid, dimensions: [{ xAxis: 'q1', yAxis: 'q2', chartType: 'pie' }] })
+		validateSurveyConfig({ ...valid, dimensions: [{ xAxis: 'q1', yAxis: 'q3', chartType: 'pie' }] })
 	).toThrow('invalid chart type');
 	expect(() =>
 		validateSurveyConfig({
 			questions: [
-				{ id: 'q1', text: 'A', type: 'number' },
-				{ id: 'q1', text: 'B', type: 'number' }
+				{ id: 'q1', text: 'A', type: 'number', bins: [0, 10] },
+				{ id: 'q1', text: 'B', type: 'number', bins: [0, 10] }
 			]
 		})
 	).toThrow('duplicate question id');
@@ -74,16 +76,110 @@ test('visualization must reference an existing dimension', () => {
 test('validateSurveyConfig returns a normalized config without unknown fields', () => {
 	const result = validateSurveyConfig({
 		questions: [
-			{ id: 'q1', text: 'A', type: 'number', unit: 'kW', extra: 1, options: ['x', 'y'] }
+			{ id: 'q1', text: 'A', type: 'number', unit: 'kW', bins: [0, 10], extra: 1, options: ['x', 'y'] }
 		],
+		distributions: ['q1'],
 		hacked: true
 	});
 	expect(result).toEqual({
-		questions: [{ id: 'q1', text: 'A', type: 'number', unit: 'kW' }],
+		questions: [{ id: 'q1', text: 'A', type: 'number', unit: 'kW', bins: [0, 10] }],
 		dimensions: [],
-		visualizations: []
+		visualizations: [],
+		distributions: ['q1'],
+		epsilon: 6
 	});
 	expect(() =>
-		validateSurveyConfig({ questions: [{ id: 'q1', text: 'A', type: 'number', unit: 5 }] })
+		validateSurveyConfig({
+			questions: [{ id: 'q1', text: 'A', type: 'number', unit: 5, bins: [0, 10] }]
+		})
 	).toThrow('unit');
+});
+
+test('rejects epsilon outside 2..8 or not a multiple of 0.5', () => {
+	for (const epsilon of [1.5, 8.5, 6.2]) {
+		expect(() => validateSurveyConfig({ ...valid, epsilon })).toThrow(
+			'epsilon must be between 2 and 8 in steps of 0.5'
+		);
+	}
+	expect(() => validateSurveyConfig({ ...valid, epsilon: 6 })).not.toThrow();
+	expect(() => validateSurveyConfig({ ...valid, epsilon: 2.5 })).not.toThrow();
+});
+
+test('defaults epsilon to 6 and distributions to an empty list', () => {
+	const { epsilon, distributions, ...rest } = valid;
+	const result = validateSurveyConfig(rest);
+	expect(result.epsilon).toBe(6);
+	expect(result.distributions).toEqual([]);
+});
+
+test('rejects more than 5 views', () => {
+	const twoDimensions = [
+		{ xAxis: 'q1', yAxis: 'q3', sizeAxis: 'q2', chartType: 'bubble' },
+		{ xAxis: 'q1', yAxis: 'q3', chartType: 'scatter' }
+	];
+	expect(() =>
+		validateSurveyConfig({ ...valid, distributions: ['q1', 'q2', 'q3'], dimensions: twoDimensions })
+	).toThrow('at most 5 views per survey');
+	expect(() =>
+		validateSurveyConfig({ ...valid, distributions: ['q1', 'q2'], dimensions: twoDimensions })
+	).not.toThrow();
+	expect(() => validateSurveyConfig({ ...valid, distributions: [], dimensions: [], visualizations: [] })).toThrow(
+		'at least one view required'
+	);
+});
+
+test('number questions need ascending bins', () => {
+	for (const bins of [undefined, [10], [10, 5]]) {
+		expect(() =>
+			validateSurveyConfig({
+				...valid,
+				questions: [{ id: 'q1', text: 'Age', type: 'number', bins }],
+				dimensions: [],
+				distributions: ['q1']
+			})
+		).toThrow('number question needs at least two ascending bins');
+	}
+});
+
+test('multi-choice allows at most 4 options', () => {
+	const question = (options: string[]) => ({ id: 'q1', text: 'Tags', type: 'multi-choice', options });
+	const base = { ...valid, dimensions: [], visualizations: [], distributions: ['q1'] };
+	expect(() =>
+		validateSurveyConfig({ ...base, questions: [question(['a', 'b', 'c', 'd', 'e'])] })
+	).toThrow('multi-choice questions allow at most 4 options');
+	expect(() =>
+		validateSurveyConfig({ ...base, questions: [question(['a', 'b', 'c', 'd'])] })
+	).not.toThrow();
+});
+
+test('size axis must be a range question with integer bounds', () => {
+	const withSizeAxis = (sizeAxis: string, questions = valid.questions) => ({
+		...valid,
+		questions,
+		dimensions: [{ xAxis: 'q1', yAxis: 'q3', sizeAxis, chartType: 'bubble' }]
+	});
+	expect(() => validateSurveyConfig(withSizeAxis('q1'))).toThrow(
+		'size axis must be a range question with integer bounds'
+	);
+	const fractionalRange = valid.questions.map((question) =>
+		question.id === 'q2' ? { ...question, range: { min: 0.5, max: 3 } } : question
+	);
+	expect(() => validateSurveyConfig(withSizeAxis('q2', fractionalRange))).toThrow(
+		'size axis must be a range question with integer bounds'
+	);
+});
+
+test('distributions must reference existing questions', () => {
+	expect(() => validateSurveyConfig({ ...valid, distributions: ['x'] })).toThrow(
+		'unknown question id: x'
+	);
+});
+
+test('countViews counts size axes as extra views', () => {
+	expect(
+		countViews({
+			distributions: ['q1', 'q2'],
+			dimensions: [{ xAxis: 'q1', yAxis: 'q3', sizeAxis: 'q2', chartType: 'bubble' }]
+		})
+	).toBe(4);
 });
