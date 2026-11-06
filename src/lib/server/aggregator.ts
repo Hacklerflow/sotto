@@ -86,11 +86,11 @@ function labelsOf(labeler: (answers: Answers) => string[] | null, response: Answ
 }
 
 // Offset above the range minimum, clamped and rounded so one person moves a sum by at most max − min.
-// A missing value contributes nothing, like the minimum.
-function sizeOffset(question: Question, response: Answers): number {
+// Null for a missing value: counting such a respondent would pull the mean toward the minimum.
+function sizeOffset(question: Question, response: Answers): number | null {
 	const { min, max } = question.range ?? { min: 0, max: 0 };
 	const value = response[question.id];
-	if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+	if (typeof value !== 'number' || !Number.isFinite(value)) return null;
 	return Math.round(Math.min(max, Math.max(min, value))) - min;
 }
 
@@ -120,6 +120,7 @@ function tallyGrid(
 		const yLabels = labelsOf(yLabeler, response);
 		if (!xLabels || !yLabels) continue;
 		const offset = sizeQuestion ? sizeOffset(sizeQuestion, response) : 0;
+		if (offset === null) continue;
 		for (const x of xLabels) {
 			for (const y of yLabels) {
 				const cell = grid.get(cellKey(x, y));
@@ -163,6 +164,7 @@ function aggregateDimension(
 	const sumSensitivity = 2 * sizeRange * cellsPerPerson;
 
 	const points: AggregatedPoint[] = [];
+	// With a size axis the counts cover only people who answered x, y and the size question.
 	for (const cell of tallyGrid(xQuestion, yQuestion, sizeQuestion, answers)) {
 		const count = Math.max(0, addNoise(budget, countSensitivity, cell.count));
 		if (count === 0) continue;

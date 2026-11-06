@@ -246,6 +246,36 @@ test('bubble size is a noisy mean, an integer within the range', async () => {
 	}
 });
 
+test('bubble size skips respondents without a size value instead of pulling toward min', async () => {
+	const surveyConfig: SurveyConfig = {
+		questions: [
+			{ id: 'group', text: 'Group', type: 'single-choice', options: ['A', 'B'] },
+			{ id: 'kind', text: 'Kind', type: 'single-choice', options: ['p', 'q'] },
+			{ id: 'amount', text: 'Amount', type: 'range', range: { min: 0, max: 10 } }
+		],
+		dimensions: [
+			{ xAxis: 'group', yAxis: 'kind', sizeAxis: 'amount', chartType: 'bubble' },
+			{ xAxis: 'group', yAxis: 'kind', chartType: 'bar' }
+		],
+		visualizations: [],
+		distributions: [],
+		epsilon: 8
+	};
+	const targetSurveyId = await createTestSurvey(surveyConfig);
+	// Cell A/p: 100 answer 8, 100 skip the size question. A min-biased mean would be 4.
+	await insertAnswers(targetSurveyId, [
+		...Array.from({ length: 100 }, () => ({ group: 'A', kind: 'p', amount: 8 })),
+		...Array.from({ length: 100 }, () => ({ group: 'A', kind: 'p' }))
+	]);
+	const snapshot = await freezeResults(targetSurveyId);
+	const [bubble, plain] = snapshot.aggregatedData.dimensions;
+	const bubbleCell = bubble.points.find((point) => point.x === 'A' && point.y === 'p');
+	const plainCell = plain.points.find((point) => point.x === 'A' && point.y === 'p');
+	expect(Math.abs((bubbleCell?.size ?? 0) - 8)).toBeLessThanOrEqual(1);
+	expect(bubbleCell?.count).toBeLessThan(150);
+	expect(plainCell?.count).toBeGreaterThan(150);
+});
+
 test('multi-choice views cost one unit of sensitivity per option', () => {
 	expect(
 		viewSensitivity({ id: 'q', text: 'Q', type: 'single-choice', options: ['a', 'b', 'c'] })
