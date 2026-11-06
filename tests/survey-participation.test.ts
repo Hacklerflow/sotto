@@ -74,9 +74,9 @@ test('SubmissionFlow submits with the blind credential and reaches done', async 
 	const blind = await import('../src/lib/client/blind-requester');
 	const credential = { signature: new Uint8Array([1]), message: new Uint8Array([2]) };
 	vi.spyOn(blind, 'requestBlindSignature').mockResolvedValue(credential);
-	const submit = vi.spyOn(blind, 'submitAnonymous').mockResolvedValue();
+	const submit = vi.spyOn(blind, 'submitAnonymous').mockResolvedValue('stored');
 	const { findByText } = render(SubmissionFlow, { surveyId: 's1', answers: { q1: 1 } });
-	await findByText(/Erfolgreich abgegeben/);
+	await findByText(/Antwort gespeichert/);
 	expect(submit).toHaveBeenCalledWith('s1', credential.signature, credential.message, { q1: 1 });
 });
 
@@ -86,10 +86,10 @@ test('SubmissionFlow retry does not request a second blind signature', async () 
 	const request = vi.spyOn(blind, 'requestBlindSignature').mockResolvedValue(credential);
 	vi.spyOn(blind, 'submitAnonymous')
 		.mockRejectedValueOnce(new Error('network'))
-		.mockResolvedValueOnce();
+		.mockResolvedValueOnce('stored');
 	const { findByRole, findByText } = render(SubmissionFlow, { surveyId: 's2', answers: {} });
 	await fireEvent.click(await findByRole('button', { name: 'Erneut versuchen' }));
-	await findByText(/Erfolgreich abgegeben/);
+	await findByText(/Antwort gespeichert/);
 	await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
 });
 

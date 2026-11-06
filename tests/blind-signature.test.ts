@@ -6,9 +6,9 @@ import { identityDb } from '../src/lib/server/identity-db';
 import {
 	blindSign,
 	generateSigningKeyPair,
-	getSurveyPublicKey,
-	verifyAndStore
+	getSurveyPublicKey
 } from '../src/lib/server/blind-signer';
+import { acceptSubmission, flushPool } from '../src/lib/server/mix-pool';
 import { createInvitations, createSurvey, redeemInvitation } from '../src/lib/server/invitations';
 import { responses } from '../drizzle/answer-schema';
 import { signingGrants } from '../drizzle/identity-schema';
@@ -93,7 +93,8 @@ test('failed signing releases the grant so the user can retry', async () => {
 test('submit-anonymous accepts valid signature without knowing user', async () => {
 	const { surveyId, userId, publicKey } = await setup();
 	const { signature, message } = await obtainCredential(surveyId, userId, publicKey);
-	await expect(verifyAndStore(surveyId, signature, message, { q1: 'x' })).resolves.toBeUndefined();
+	await expect(acceptSubmission(surveyId, signature, message, { q1: 'x' })).resolves.toBe('pooled');
+	await flushPool(surveyId);
 	const rows = await answerDb.select().from(responses).where(eq(responses.surveyId, surveyId));
 	expect(rows).toHaveLength(1);
 	expect(rows[0].answers).toEqual({ q1: 'x' });
@@ -103,8 +104,9 @@ test('submit-anonymous accepts valid signature without knowing user', async () =
 test('submit-anonymous rejects reused signature', async () => {
 	const { surveyId, userId, publicKey } = await setup();
 	const { signature, message } = await obtainCredential(surveyId, userId, publicKey);
-	await verifyAndStore(surveyId, signature, message, { q1: 'a' });
-	await expect(verifyAndStore(surveyId, signature, message, { q1: 'b' })).rejects.toThrow(
+	await acceptSubmission(surveyId, signature, message, { q1: 'a' });
+	await flushPool(surveyId);
+	await expect(acceptSubmission(surveyId, signature, message, { q1: 'b' })).rejects.toThrow(
 		'signature already used'
 	);
 });
@@ -112,7 +114,7 @@ test('submit-anonymous rejects reused signature', async () => {
 test('submit-anonymous rejects a forged signature', async () => {
 	const { surveyId } = shared;
 	await expect(
-		verifyAndStore(surveyId, crypto.getRandomValues(new Uint8Array(256)), new Uint8Array(32), {})
+		acceptSubmission(surveyId, crypto.getRandomValues(new Uint8Array(256)), new Uint8Array(32), {})
 	).rejects.toThrow();
 });
 
@@ -120,7 +122,7 @@ test('signature from one survey is rejected by another', async () => {
 	const first = await setup();
 	const second = await setup();
 	const { signature, message } = await obtainCredential(first.surveyId, first.userId, first.publicKey);
-	await expect(verifyAndStore(second.surveyId, signature, message, {})).rejects.toThrow(
+	await expect(acceptSubmission(second.surveyId, signature, message, {})).rejects.toThrow(
 		'invalid signature'
 	);
 });

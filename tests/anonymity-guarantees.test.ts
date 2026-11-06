@@ -1,75 +1,15 @@
 import { afterAll, expect, test } from 'vitest';
-import { sql } from 'drizzle-orm';
-import { RSABSSA } from '@cloudflare/blindrsa-ts';
 import { answerDb } from '../src/lib/server/answer-db';
+import { createSurvey } from '../src/lib/server/invitations';
 import { identityDb } from '../src/lib/server/identity-db';
-import { blindSign, getSurveyPublicKey, verifyAndStore } from '../src/lib/server/blind-signer';
-import { createInvitations, createSurvey, redeemInvitation } from '../src/lib/server/invitations';
 import { applySecondarySuppression, freezeResults } from '../src/lib/server/aggregator';
 import { updateSurveyStatus } from '../src/lib/server/survey-status';
 import { createTestSurvey, insertAnswers, plainAnswers } from './aggregation-fixtures';
-
-const suite = RSABSSA.SHA384.PSS.Deterministic();
 
 afterAll(async () => {
 	await identityDb.$client.end();
 	await answerDb.$client.end();
 });
-
-async function importPublicKey(spkiBase64: string): Promise<CryptoKey> {
-	return crypto.subtle.importKey(
-		'spki',
-		new Uint8Array(Buffer.from(spkiBase64, 'base64')),
-		{ name: 'RSA-PSS', hash: 'SHA-384' },
-		true,
-		['verify']
-	);
-}
-
-async function submitAs(surveyId: string, userId: string, publicKey: CryptoKey, value: number) {
-	const message = crypto.getRandomValues(new Uint8Array(32));
-	const { blindedMsg, inv } = await suite.blind(publicKey, message);
-	const blindSignature = await blindSign(blindedMsg, surveyId, userId);
-	const signature = await suite.finalize(publicKey, message, blindSignature, inv);
-	await verifyAndStore(surveyId, signature, message, { marker: value });
-}
-
-test('stored responses carry no insertion order: one shared xmin, shuffled physical order', async () => {
-	const survey = await createSurvey('Order', {
-		questions: [{ id: 'marker', text: 'Marker', type: 'number', bins: [0, 50, 100] }],
-		dimensions: [],
-		visualizations: [],
-		distributions: ['marker'],
-		epsilon: 6
-	});
-	const publicKey = await importPublicKey((await getSurveyPublicKey(survey.id)) as string);
-	const participantCount = 20;
-	const emails = Array.from({ length: participantCount }, (_, index) => `order-${index}-${survey.id}@test.com`);
-	const invitations = await createInvitations(survey.id, emails);
-	const tokenByEmail = new Map(invitations.map((invitation) => [invitation.email, invitation.token]));
-
-	for (let index = 0; index < participantCount; index++) {
-		const { userId } = await redeemInvitation(tokenByEmail.get(emails[index]) as string);
-		await submitAs(survey.id, userId, publicKey, index);
-	}
-
-	const responseRows = await answerDb.execute<{ xmin: string; marker: number }>(sql`
-		SELECT xmin::text AS xmin, (answers->>'marker')::int AS marker
-		FROM responses WHERE survey_id = ${survey.id} ORDER BY ctid
-	`);
-	expect(responseRows.length).toBe(participantCount);
-	expect(new Set(responseRows.map((row) => row.xmin)).size).toBe(1);
-	const physicalOrder = responseRows.map((row) => row.marker);
-	const insertionOrder = Array.from({ length: participantCount }, (_, index) => index);
-	expect(physicalOrder).not.toEqual(insertionOrder);
-	expect([...physicalOrder].sort((a, b) => a - b)).toEqual(insertionOrder);
-
-	const signatureRows = await answerDb.execute<{ xmin: string }>(sql`
-		SELECT xmin::text AS xmin FROM used_signatures WHERE survey_id = ${survey.id}
-	`);
-	expect(signatureRows.length).toBe(participantCount);
-	expect(new Set(signatureRows.map((row) => row.xmin)).size).toBe(1);
-}, 60_000);
 
 test('a frozen survey can never change status again', async () => {
 	const surveyId = await createTestSurvey();

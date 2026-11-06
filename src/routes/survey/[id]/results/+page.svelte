@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { resumePendingSubmission } from '../../../../lib/client/blind-requester';
 	import TrustBadge from '../../../../lib/components/TrustBadge.svelte';
 	import HeroNumber from '../../../../lib/components/HeroNumber.svelte';
 	import InsightCard from '../../../../lib/components/InsightCard.svelte';
@@ -11,6 +13,10 @@
 
 	let { data }: { data: { results: Exclude<SurveyResults, { state: 'not-found' }>; surveyId: string } } = $props();
 	const results = $derived(data.results);
+
+	onMount(() => {
+		void resumePendingSubmission(data.surveyId);
+	});
 
 	function questionText(questions: { id: string; text: string }[], id: string): string {
 		return questions.find((question) => question.id === id)?.text ?? id;

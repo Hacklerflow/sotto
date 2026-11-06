@@ -9,15 +9,7 @@ import {
 	surveySigningKeys,
 	users
 } from '../../../drizzle/identity-schema';
-import {
-	responses,
-	surveyPublicKeys,
-	surveys,
-	usedSignatures
-} from '../../../drizzle/answer-schema';
-import { validateAnswers, validateSurveyConfig } from '../types/survey';
-
-export type EncryptedAnswers = Record<string, unknown>;
+import { surveyPublicKeys } from '../../../drizzle/answer-schema';
 
 const MODULUS_LENGTH_BITS = 2048;
 const PUBLIC_EXPONENT = new Uint8Array([0x01, 0x00, 0x01]);
@@ -124,79 +116,20 @@ export async function blindSign(
 	}
 }
 
-// Verifies an unblinded signature and stores the answer. No user identity is available here.
-export async function verifyAndStore(
-	surveyId: string,
-	signature: Uint8Array,
-	message: Uint8Array,
-	answers: EncryptedAnswers
-): Promise<void> {
-	const publicKey = await getSurveyPublicKey(surveyId);
-	if (!publicKey) throw new Error('survey not found');
-	const [survey] = await answerDb
-		.select({ status: surveys.status, config: surveys.config })
-		.from(surveys)
-		.where(eq(surveys.id, surveyId));
-	if (!survey || survey.status !== 'open') throw new Error('survey not open');
-
-	const config = validateSurveyConfig(survey.config);
-	const validatedAnswers = validateAnswers(answers, config);
-
-	const valid = await suite.verify(await importPublicKey(publicKey), signature, message);
-	if (!valid) throw new Error('invalid signature');
-
-	const signatureHash = createHash('sha256').update(signature).digest('hex');
-	await answerDb.transaction(async (transaction) => {
-		// Row lock serializes submissions per survey and blocks a concurrent freeze.
-		const [locked] = await transaction
-			.select({ status: surveys.status })
-			.from(surveys)
-			.where(eq(surveys.id, surveyId))
-			.for('update');
-		if (!locked || locked.status !== 'open') throw new Error('survey not open');
-		const [alreadyUsed] = await transaction
-			.select({ signatureHash: usedSignatures.signatureHash })
-			.from(usedSignatures)
-			.where(eq(usedSignatures.signatureHash, signatureHash));
-		if (alreadyUsed) throw new Error('signature already used');
-
-		const storedResponses = await transaction
-			.select({ blindSignature: responses.blindSignature, answers: responses.answers })
-			.from(responses)
-			.where(eq(responses.surveyId, surveyId));
-		const storedSignatures = await transaction
-			.select({ signatureHash: usedSignatures.signatureHash })
-			.from(usedSignatures)
-			.where(eq(usedSignatures.surveyId, surveyId));
-		storedResponses.push({ blindSignature: toBase64(signature), answers: validatedAnswers });
-		storedSignatures.push({ signatureHash });
-
-		// Rewrite the survey's rows in random order inside this one transaction: every row then
-		// shares the same xmin and a shuffled physical position, so neither the database's row
-		// order nor its transaction ids reveal which answer arrived when.
-		await transaction.delete(responses).where(eq(responses.surveyId, surveyId));
-		await transaction.delete(usedSignatures).where(eq(usedSignatures.surveyId, surveyId));
-		await transaction
-			.insert(responses)
-			.values(shuffle(storedResponses).map((row) => ({ surveyId, ...row })));
-		await transaction
-			.insert(usedSignatures)
-			.values(shuffle(storedSignatures).map((row) => ({ surveyId, ...row })));
-	});
+export function hashSignature(signature: Uint8Array): string {
+	return createHash('sha256').update(signature).digest('hex');
 }
 
-// Fisher-Yates with the CSPRNG; rejection sampling avoids modulo bias.
-function shuffle<T>(items: T[]): T[] {
-	const result = [...items];
-	const buffer = new Uint32Array(1);
-	for (let index = result.length - 1; index > 0; index--) {
-		const range = index + 1;
-		const limit = Math.floor(0x1_0000_0000 / range) * range;
-		do {
-			crypto.getRandomValues(buffer);
-		} while (buffer[0] >= limit);
-		const swapIndex = buffer[0] % range;
-		[result[index], result[swapIndex]] = [result[swapIndex], result[index]];
-	}
-	return result;
+// Verifies an unblinded signature against the survey key and returns the signature's hash.
+// No user identity is available here.
+export async function verifyCredential(
+	surveyId: string,
+	signature: Uint8Array,
+	message: Uint8Array
+): Promise<string> {
+	const publicKey = await getSurveyPublicKey(surveyId);
+	if (!publicKey) throw new Error('survey not found');
+	const valid = await suite.verify(await importPublicKey(publicKey), signature, message);
+	if (!valid) throw new Error('invalid signature');
+	return hashSignature(signature);
 }

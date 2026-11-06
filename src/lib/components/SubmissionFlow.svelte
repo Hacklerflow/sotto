@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { loadCredential, requestBlindSignature, submitAnonymous } from '../client/blind-requester';
-	import type { BlindCredential } from '../client/blind-requester';
+	import type { BlindCredential, SubmissionState } from '../client/blind-requester';
 
 	let {
 		surveyId,
@@ -11,13 +11,14 @@
 
 	let phase = $state<Phase>('anonymizing');
 	let errorMessage = $state('');
+	let submissionState = $state<SubmissionState>('stored');
 	// Kept in memory so a retry never asks the server for a second signature.
 	let credential: BlindCredential | null = null;
 
 	const messages: Record<Phase, string> = {
 		anonymizing: 'Anonymisierung läuft …',
 		submitting: 'Antwort wird übermittelt …',
-		done: 'Erfolgreich abgegeben.',
+		done: 'Antwort gespeichert.',
 		error: 'Das Absenden ist fehlgeschlagen.'
 	};
 
@@ -29,7 +30,12 @@
 				credential = loadCredential(surveyId) ?? (await requestBlindSignature(surveyId));
 			}
 			phase = 'submitting';
-			await submitAnonymous(surveyId, credential.signature, credential.message, answers);
+			submissionState = await submitAnonymous(
+				surveyId,
+				credential.signature,
+				credential.message,
+				answers
+			);
 			phase = 'done';
 		} catch (cause) {
 			phase = 'error';
@@ -54,7 +60,11 @@
 		{/if}
 	{:else if phase === 'done'}
 		<div class="done-icon" aria-hidden="true">&#10003;</div>
-		<p class="message">{messages[phase]}</p>
+		<p class="message">
+			{submissionState === 'pooled'
+				? 'Antwort angenommen. Sie wird zusammen mit anderen gespeichert, sobald genug Antworten da sind.'
+				: messages[phase]}
+		</p>
 		<p class="done-sub">Danke für deine Teilnahme.</p>
 		<a href="/survey/{surveyId}/results" class="results-link">Ergebnisse ansehen</a>
 	{:else if phase === 'error'}

@@ -1,6 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { verifyAndStore } from '../../../lib/server/blind-signer';
+import { acceptSubmission, type SubmissionState } from '../../../lib/server/mix-pool';
 import { base64ToBytes } from '../../../lib/encoding';
 import { checkRateLimit } from '../../../lib/server/rate-limit';
 
@@ -39,8 +39,9 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		error(400, 'signature and message must be base64');
 	}
 
+	let state: SubmissionState;
 	try {
-		await verifyAndStore(surveyId, signatureBytes, messageBytes, answers as Record<string, unknown>);
+		state = await acceptSubmission(surveyId, signatureBytes, messageBytes, answers as Record<string, unknown>);
 	} catch (caught) {
 		const reason = caught instanceof Error ? caught.message : '';
 		if (reason === 'signature already used') error(409, 'signature already used');
@@ -50,5 +51,5 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		if (reason.startsWith('answer for ')) error(400, reason);
 		error(500, 'submission failed');
 	}
-	return json({ ok: true }, { status: 201 });
+	return json({ state }, { status: state === 'stored' ? 201 : 202 });
 };

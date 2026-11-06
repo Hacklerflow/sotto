@@ -9,7 +9,8 @@ import {
 	redeemInvitation,
 	type Invitation
 } from '../../src/lib/server/invitations';
-import { blindSign, getSurveyPublicKey, verifyAndStore } from '../../src/lib/server/blind-signer';
+import { blindSign, getSurveyPublicKey } from '../../src/lib/server/blind-signer';
+import { acceptSubmission, flushPool } from '../../src/lib/server/mix-pool';
 import { checkThreshold } from '../../src/lib/server/threshold';
 import { freezeResults } from '../../src/lib/server/aggregator';
 import { loadSurveyResults } from '../../src/lib/server/results';
@@ -42,7 +43,7 @@ function answersFor(index: number): Record<string, unknown> {
 	};
 }
 
-// Mirrors src/lib/client/blind-requester.ts without fetch/sessionStorage: blind locally, sign
+// Mirrors src/lib/client/blind-requester.ts without fetch/localStorage: blind locally, sign
 // with the identity side, unblind locally. The answer side only ever sees signature and message.
 async function obtainCredential(surveyId: string, userId: string) {
 	const publicKeyBase64 = await getSurveyPublicKey(surveyId);
@@ -82,8 +83,10 @@ test('full flow: create survey, invite, respond anonymously, view results', asyn
 		const { userId, surveyId } = await redeemInvitation(invitation.token);
 		expect(surveyId).toBe(survey.id);
 		const { signature, message } = await obtainCredential(survey.id, userId);
-		await verifyAndStore(survey.id, signature, message, answersFor(index));
+		await acceptSubmission(survey.id, signature, message, answersFor(index));
 	}
+	// 12 is divisible by the pool size, but flush explicitly so the test does not depend on it.
+	await flushPool(survey.id);
 
 	const progress = await getSurveyProgress(survey.id);
 	expect(progress).toEqual({ invited: INVITED_COUNT, responded: RESPONDING_COUNT });

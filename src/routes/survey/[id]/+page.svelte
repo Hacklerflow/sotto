@@ -2,13 +2,18 @@
 	import TrustBadge from '../../../lib/components/TrustBadge.svelte';
 	import SurveyForm from '../../../lib/components/SurveyForm.svelte';
 	import SubmissionFlow from '../../../lib/components/SubmissionFlow.svelte';
-	import { loadCredential } from '../../../lib/client/blind-requester';
+	import { onMount } from 'svelte';
+	import { loadCredential, resumePendingSubmission } from '../../../lib/client/blind-requester';
 	import type { SurveyParticipation } from '../../../lib/server/survey-participation';
 
 	let { data }: { data: { surveyId: string; participation: SurveyParticipation } } = $props();
 
 	let answers = $state<Record<string, unknown> | null>(null);
 	const participation = $derived(data.participation);
+
+	onMount(() => {
+		void resumePendingSubmission(data.surveyId);
+	});
 	const alreadyParticipated = $derived(
 		participation.state === 'open' &&
 			participation.alreadySigned &&
@@ -49,7 +54,11 @@
 				<h1>{participation.title}</h1>
 				<p class="anonymous-hint">Deine Antworten werden kryptografisch anonymisiert.</p>
 			</header>
-			<SurveyForm config={participation.config} onsubmit={(submitted) => (answers = submitted)} />
+			<SurveyForm
+				config={participation.config}
+				surveyId={data.surveyId}
+				onsubmit={(submitted) => (answers = submitted)}
+			/>
 		</main>
 	{/if}
 {/if}

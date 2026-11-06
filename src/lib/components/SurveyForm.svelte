@@ -1,12 +1,16 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { requestBlindSignature } from '../client/blind-requester';
 	import type { SurveyConfig } from '../types/survey';
 	import QuestionInput, { type AnswerValue } from './QuestionInput.svelte';
 
 	let {
 		config,
+		surveyId,
 		onsubmit = () => {}
 	}: {
 		config: SurveyConfig;
+		surveyId?: string;
 		onsubmit?: (answers: Record<string, unknown>) => void;
 	} = $props();
 
@@ -16,6 +20,12 @@
 		Object.fromEntries(config.questions.map((question) => [question.id, null]))
 	);
 	let activeStep = $state(0);
+
+	// Signing happens when the survey opens, not at submit, so the signing time says nothing about
+	// when this person answered. A failure is retried by the submission flow.
+	onMount(() => {
+		if (surveyId) void requestBlindSignature(surveyId).catch(() => {});
+	});
 
 	const answeredCount = $derived(
 		config.questions.filter((question) => values[question.id] != null).length

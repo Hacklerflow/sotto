@@ -3,6 +3,7 @@ import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isAdminRequest } from '../../../../../lib/server/auth';
 import { getSurveyById } from '../../../../../lib/server/invitations';
+import { discardPool } from '../../../../../lib/server/mix-pool';
 import { answerDb } from '../../../../../lib/server/answer-db';
 import { identityDb } from '../../../../../lib/server/identity-db';
 import { responses, resultSnapshots, surveys, surveyPublicKeys, usedSignatures } from '../../../../../../drizzle/answer-schema';
@@ -54,6 +55,7 @@ export const DELETE: RequestHandler = async ({ request, params }) => {
 		return row;
 	});
 	if (!deleted) error(404, 'Survey not found');
+	discardPool(surveyId);
 
 	await identityDb.delete(signingGrants).where(eq(signingGrants.surveyId, surveyId));
 	await identityDb.delete(invitations).where(eq(invitations.surveyId, surveyId));
