@@ -2,9 +2,10 @@ import { eq } from 'drizzle-orm';
 import { answerDb } from './answer-db';
 import { responses, surveys } from '../../../drizzle/answer-schema';
 import { validateSurveyConfig } from '../types/survey';
-import { buildLabeler, MINIMUM_GROUP_SIZE, type Answers } from './binning';
+import { buildLabeler, type Answers } from './binning';
 
 export const MINIMUM_RESPONSES = 10;
+const MINIMUM_GROUP_SIZE = 3;
 
 export type ThresholdResult = {
 	met: boolean;
@@ -53,7 +54,7 @@ export async function checkThreshold(surveyId: string): Promise<ThresholdResult>
 		const labelers = questionIds.map((id) => {
 			const question = config.questions.find((candidate) => candidate.id === id);
 			if (!question) throw new Error(`unknown question id: ${id}`);
-			return buildLabeler(question, answers);
+			return buildLabeler(question);
 		});
 		const combinationCounts = new Map<string, number>();
 		for (const response of answers) {

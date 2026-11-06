@@ -5,11 +5,17 @@ import type { ChartType, Question } from '../types/survey';
 import {
 	buildLabeler,
 	isNumericQuestion,
-	MINIMUM_GROUP_SIZE,
-	roundToSignificantDigits,
 	type Answers
 } from './binning';
 import { loadSurveyForAggregation, MINIMUM_RESPONSES } from './threshold';
+
+const MINIMUM_GROUP_SIZE = 3;
+
+function roundToSignificantDigits(value: number, digits: number): number {
+	if (value === 0 || !Number.isFinite(value)) return value;
+	const magnitude = 10 ** (Math.floor(Math.log10(Math.abs(value))) - digits + 1);
+	return Math.round(value / magnitude) * magnitude;
+}
 
 export type AggregatedPoint = {
 	x: string;
@@ -150,8 +156,8 @@ function aggregate(
 		const xQuestion = findQuestion(dimension.xAxis);
 		const yQuestion = findQuestion(dimension.yAxis);
 		const sizeQuestion = dimension.sizeAxis ? findQuestion(dimension.sizeAxis) : undefined;
-		const xLabeler = buildLabeler(xQuestion, answers);
-		const yLabeler = buildLabeler(yQuestion, answers);
+		const xLabeler = buildLabeler(xQuestion);
+		const yLabeler = buildLabeler(yQuestion);
 
 		const cells = new Map<string, { x: string; y: string; count: number; sizes: number[] }>();
 		for (const response of answers) {

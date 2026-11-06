@@ -218,14 +218,6 @@ test('correlation is withheld below the response threshold and rounded above it'
 	expect(snapshot.aggregatedData.dimensions[0].correlation).toBeNull();
 });
 
-test('quartile bin edges never carry more than two significant digits', async () => {
-	const { computeQuartileBins } = await import('../src/lib/server/binning');
-	const bins = computeQuartileBins([41234, 43217, 47891, 52345, 58765]);
-	for (const edge of bins.edges) {
-		expect(Number(edge.toPrecision(2))).toBe(edge);
-	}
-});
-
 test('duplicate multi-choice values count once', async () => {
 	const { validateAnswers } = await import('../src/lib/types/survey');
 	const validated = validateAnswers(
