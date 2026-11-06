@@ -3,11 +3,12 @@
 <main>
 	<a href="/" class="back">&larr; Startseite</a>
 
-	<h1>Nicht Vertrauen. Mathematik.</h1>
+	<h1>Was Sotto schützt. Und was nicht.</h1>
 	<p class="lead">
-		Sotto trennt deine Identität von deiner Antwort — nicht durch Versprechen,
-		sondern durch Kryptografie. Das Verfahren heißt Blind RSA Signature und ist ein
-		offener Standard (RFC 9474). Der gesamte Code ist Open Source.
+		Sotto trennt deine Identität von deiner Antwort. Das Verfahren heißt Blind RSA Signature
+		und ist ein offener Standard (RFC 9474). Veröffentlicht werden nur bewusst verrauschte
+		Zahlen. Der gesamte Code ist Open Source. Auf dieser Seite steht auch, wogegen Sotto
+		nicht schützt.
 	</p>
 
 	<section class="protocol">
@@ -60,14 +61,14 @@
 				<div class="flow-number">5</div>
 				<div class="flow-card">
 					<strong>Anonym absenden</strong>
-					<p>Deine Antwort wird zusammen mit der entblindeten Signatur eingereicht. Der Server prüft die Signatur und speichert die Antwort — ohne zu wissen, von wem sie stammt.</p>
+					<p>Deine Antwort wird zusammen mit der entblindeten Signatur eingereicht. Der Server prüft die Signatur und hält die Antwort kurz im Arbeitsspeicher, bis mindestens 3 vorliegen. Dann speichert er sie gebündelt — ohne zu wissen, von wem sie stammt.</p>
 				</div>
 			</div>
 		</div>
 	</section>
 
 	<section class="guarantees">
-		<h2>Drei Garantien</h2>
+		<h2>Was Sotto zusagt</h2>
 		<div class="guarantee-grid">
 			<div class="guarantee-card">
 				<div class="guarantee-icon">
@@ -76,8 +77,8 @@
 						<path d="M11 16l3.5 3.5L21 13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 					</svg>
 				</div>
-				<h3>Mathematische Anonymität</h3>
-				<p>Blinde Signaturen machen es mathematisch unmöglich, eine Antwort einer Person zuzuordnen — selbst für den Betreiber.</p>
+				<h3>Rauschen statt exakter Zahlen</h3>
+				<p>Wer nachträglich Datenbanken, Protokolle, die Admin-Oberfläche oder die veröffentlichten Ergebnisse einsieht, kann einer Person nicht mehr zuordnen, als das Rauschen erlaubt. Formal gilt ε-Differential-Privacy pro Umfrage, mit offen angegebenem ε.</p>
 			</div>
 			<div class="guarantee-card">
 				<div class="guarantee-icon">
@@ -87,8 +88,8 @@
 						<line x1="14" y1="16" x2="18" y2="16" stroke="currentColor" stroke-width="2" stroke-dasharray="2 2"/>
 					</svg>
 				</div>
-				<h3>Getrennte Datenbanken</h3>
-				<p>Identitäten und Antworten liegen in zwei physisch getrennten Datenbanken. Es gibt keine Verbindung zwischen ihnen — selbst ein Leak verbindet nichts.</p>
+				<h3>Gebündelt, dann gelöscht</h3>
+				<p>Identitäten und Antworten liegen in zwei getrennten Datenbanken, ohne Verknüpfung. Antworten werden nur in Bündeln von mindestens 3 gespeichert. Nach dem Einfrieren der Umfrage gibt es keine Rohantworten mehr.</p>
 			</div>
 			<div class="guarantee-card">
 				<div class="guarantee-icon">
@@ -100,17 +101,35 @@
 						<line x1="13" y1="16" x2="19" y2="16" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2"/>
 					</svg>
 				</div>
-				<h3>k-Anonymität</h3>
-				<p>Ergebnisse erscheinen erst, wenn genug Personen geantwortet haben. Alles, was auf weniger als drei Personen zutrifft, wird ausgeblendet.</p>
+				<h3>Sichtbare Gruppe</h3>
+				<p>Vor dem Antworten siehst du, wer eingeladen ist. Kennst du jemanden nicht, antworte nicht und melde dich bei der Person, die dich eingeladen hat.</p>
 			</div>
 		</div>
 	</section>
 
+	<section class="limits">
+		<h2>Was nicht geschützt ist</h2>
+		<p>
+			Nicht geschützt ist ein Betreiber, der den ausgelieferten Code verändert oder den
+			Arbeitsspeicher des Servers live mitschneidet. Dagegen helfen nur der Abgleich des
+			laufenden Builds mit dem Quellcode und Vertrauen in den Betrieb.
+		</p>
+		<p>
+			Ebenfalls nicht geschützt: Eingeladene, die sich mit der Person absprechen, die die
+			Umfrage erstellt hat. Das Rauschen begrenzt, was sie über die übrigen Teilnehmenden
+			lernen, verhindert die Absprache aber nicht.
+		</p>
+		<p>
+			Sotto speichert keine IP-Adressen, und der Webserver führt kein Zugriffsprotokoll. Das
+			ist eine Betriebszusage, kein kryptografisches Versprechen.
+		</p>
+	</section>
+
 	<section class="open-source">
-		<h2>Überprüfbar, nicht vertrauenspflichtig</h2>
+		<h2>Überprüfbar</h2>
 		<p>
 			Sotto ist Open Source unter der AGPL-3.0-Lizenz. Der gesamte Quellcode ist einsehbar.
-			Du musst uns nicht vertrauen — du kannst den Code prüfen, selbst hosten und die
+			Du kannst den Code prüfen, selbst hosten und die
 			kryptografischen Operationen auf deinem Gerät in den Browser-DevTools nachvollziehen.
 		</p>
 	</section>
@@ -241,6 +260,14 @@
 		color: var(--color-muted);
 		line-height: 1.6;
 		margin: 0;
+	}
+
+	.limits {
+		margin-bottom: var(--space-4);
+	}
+	.limits p {
+		color: var(--color-muted);
+		line-height: 1.7;
 	}
 
 	.open-source {

@@ -10,7 +10,7 @@
 	<h1>Technische Architektur</h1>
 	<p class="lead">
 		Diese Seite beschreibt die kryptografischen und architektonischen Maßnahmen,
-		die Sotto einsetzt, um Anonymität nachweisbar zu garantieren.
+		die Sotto einsetzt, um Antworten zu anonymisieren, und nennt offen, wogegen sie nicht schützen.
 	</p>
 
 	<section>
@@ -40,7 +40,8 @@
   │                                    │
   │  3. POST /submit (answer + sig)    │ neue Verbindung, kein Session-Cookie
   │ ──────────────────────────────────► │ prüft sig gegen pubKey
-  │                                    │ speichert Antwort (Answer-DB)</code></pre>
+  │                                    │ legt Antwort in den Mix-Pool
+  │                                    │ (Arbeitsspeicher, Bündel ab 3)</code></pre>
 		</div>
 		<p>
 			Entscheidend: Zwischen Schritt 2 und 3 liegt ein Verbindungswechsel. Die Einreichung
@@ -50,9 +51,11 @@
 	</section>
 
 	<section>
-		<h2>Datenbanktrennung</h2>
+		<h2>Datenbanktrennung und Bündelspeicherung</h2>
 		<p>
-			Sotto betreibt zwei physisch getrennte PostgreSQL-Instanzen:
+			Sotto betreibt zwei getrennte PostgreSQL-Datenbanken. Beide laufen auf demselben Host;
+			die Trennung besteht in getrennten Datenbanken und getrennten Zugangsdaten, nicht in
+			getrennter Hardware.
 		</p>
 		<div class="db-grid">
 			<div class="db-card">
@@ -70,28 +73,41 @@
 			gibt ausschließlich Anzahlen zurück, keine Zuordnungen.
 		</p>
 		<p>
-			Auch die Reihenfolge verrät nichts: Antworten tragen keinen Zeitstempel, und bei jeder
-			Einreichung schreibt der Server alle Antworten der Umfrage in einer einzigen Transaktion
-			in zufälliger Reihenfolge neu. Weder die Speicherposition noch die Transaktionsnummer einer
-			Zeile zeigt, wann sie eingegangen ist.
+			Eingehende Antworten liegen zunächst im Arbeitsspeicher des Servers (Mix-Pool). Erst wenn
+			mindestens 3 neue vorliegen, schreibt der Server sie als ein Bündel in einer Transaktion
+			in zufälliger Reihenfolge in die Answer-DB. Antworten tragen keinen Zeitstempel. Die
+			Einreichungszeit einer einzelnen Person lässt sich damit nicht mehr ihrer Antwort zuordnen.
+			Startet der Server neu, gehen bis zu 2 noch nicht geschriebene Antworten verloren.
+		</p>
+		<p>
+			Beim Einfrieren der Umfrage werden Rohantworten und verbrauchte Signaturen gelöscht,
+			danach räumt PostgreSQL die Tabellen auf. Übrig bleiben die veröffentlichten Ergebnisse,
+			die Fragen und die Teilnehmerzahl.
 		</p>
 	</section>
 
 	<section>
-		<h2>k-Anonymität</h2>
+		<h2>Differential Privacy</h2>
 		<p>
-			Ergebnisse werden erst sichtbar, wenn mindestens 10 Antworten vorliegen.
-			Numerische Dimensionen werden in Gruppen zusammengefasst (Binning). Kategorien und
-			Kombinationen, die auf weniger als 3 Personen zutreffen, werden unterdrückt. Bleibt in
-			einer Zeile oder Spalte genau eine Zelle versteckt, wird eine weitere versteckt, damit
-			sich die erste nicht aus den Summen zurückrechnen lässt.
+			Veröffentlicht werden nur verrauschte Zahlen. Pro Umfrage gilt ε-Differential-Privacy mit
+			dem ε, das der Ersteller beim Anlegen gewählt hat (2 bis 8, Standard 6) und das unter
+			<code>/survey/&lt;id&gt;/trust</code> steht. Das Budget verteilt sich gleichmäßig auf
+			höchstens 5 Ansichten. Wird eine Person als „ändert ihre Antwort“ verstanden, ändert
+			sich ein Histogramm um höchstens 2; das Rauschen wird danach skaliert.
 		</p>
 		<p>
-			Die Ergebnisse werden genau einmal eingefroren. Danach ist die Umfrage endgültig
-			geschlossen und kann nicht wieder geöffnet werden, sonst ließe sich eine Nachzügler-Antwort
-			aus der Differenz zweier Stände ablesen. Es gibt keinen Export von Einzelantworten und keine
-			frei wählbaren Kreuztabellen: Sichtbar sind nur die Gegenüberstellungen, die der Ersteller
-			vor dem Einfrieren festgelegt hat.
+			Das Rauschen ist ganzzahlig (diskretes Laplace, exakt gesampelt), weil Gleitkomma-Rauschen
+			angreifbar ist. Es wird genau einmal beim Einfrieren gezogen und im Ergebnis gespeichert.
+			Negative Werte werden auf 0 gesetzt, das kostet nichts. Mittelwerte sind verrauschte
+			Summen geteilt durch verrauschte Anzahlen, begrenzt auf den Wertebereich der Frage. Die
+			Ergebnisseite nennt unter jeder Ansicht die Unschärfe (in 9 von 10 Fällen).
+		</p>
+		<p>
+			Ergebnisse werden erst eingefroren, wenn mindestens 10 Antworten gespeichert sind. Danach
+			ist die Umfrage endgültig geschlossen. Es gibt keinen Export von Einzelantworten, keine
+			frei wählbaren Kreuztabellen und keine Korrelationszahlen: Sichtbar sind nur die Ansichten,
+			die der Ersteller vor dem Einfrieren festgelegt hat. Die eingeladenen Namen (ohne
+			E-Mail-Adressen) sehen alle Teilnehmenden vor dem Antworten.
 		</p>
 	</section>
 
@@ -107,10 +123,17 @@
 		<p>
 			Die Garantie gilt gegen jeden, der Datenbanken, Protokolle oder die Admin-Oberfläche
 			einsieht, auch nachträglich. Sie gilt nicht gegen einen Betreiber, der den ausgelieferten
-			Code verändert oder während der laufenden Umfrage jede einzelne Einreichung live mitschneidet.
-			Dagegen hilft nur, den laufenden Build mit dem Quellcode abzugleichen (siehe unten). Bis
-			PostgreSQL alte Zeilenversionen aufräumt, können Reste der früheren Reihenfolge kurzzeitig
-			auf der Festplatte liegen.
+			Code verändert oder den Arbeitsspeicher des Servers live mitschneidet, während die
+			Umfrage läuft. Dagegen hilft nur, den laufenden Build mit dem Quellcode abzugleichen
+			(siehe unten), und Vertrauen in den Betrieb. Während der Umfrage kann jemand mit
+			Dateizugriff auf die Datenbank im Schreibprotokoll Bündel von 3 sehen, und alte Daten
+			können bis zum Überschreiben forensisch auffindbar sein.
+		</p>
+		<p>
+			Ebenfalls nicht geschützt: Eingeladene, die sich mit dem Ersteller absprechen. Der
+			Ersteller kann Personen einladen, deren Antwort er kontrolliert. Die Teilnehmerliste
+			macht fremde Namen sichtbar, verhindert aber keine Absprachen. Das Rauschen begrenzt,
+			was solche Mitwissenden über die übrigen Teilnehmenden lernen.
 		</p>
 	</section>
 

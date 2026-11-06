@@ -99,6 +99,12 @@ export function bubbleOption(data: AggregatedDimension): ChartOption {
 					value: [point.x, point.y, measure(point)],
 					symbolSize: scaleRadius(measure(point), maximum, 12, 56) * 2
 				})),
+				// Sizes are noisy means, so they are shown as approximate values only.
+				label: {
+					show: true,
+					formatter: (parameters: { value: (string | number)[] }) =>
+						`≈ ${parameters.value[2]}`
+				},
 				itemStyle: { opacity: 0.8 }
 			}
 		]

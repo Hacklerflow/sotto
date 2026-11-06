@@ -7,6 +7,7 @@
 		thresholdMet: boolean;
 		requiredCount: number;
 		publicKey: string;
+		epsilon: number | null;
 	};
 	let { data }: { data: TrustData } = $props();
 	let copied = $state(false);
@@ -38,6 +39,26 @@
 			<span class="stat-label">{data.thresholdMet ? 'Schwelle erreicht' : `von ${data.requiredCount} nötig`}</span>
 		</div>
 	</div>
+
+	<section class="key-section">
+		<h2>Anonymitätsbudget ε</h2>
+		<p class="key-hint">
+			Für diese Umfrage gilt ε = {data.epsilon === null ? 'unbekannt' : String(data.epsilon).replace('.', ',')}.
+			Das ist die Obergrenze für das, was die veröffentlichten Zahlen über eine einzelne Person
+			verraten. Es verteilt sich gleichmäßig auf alle Ansichten der Umfrage. Je kleiner ε, desto
+			stärker das Rauschen. Es wurde beim Anlegen festgelegt und lässt sich nicht mehr ändern.
+		</p>
+		<ul class="promise">
+			<li>Veröffentlicht werden nur verrauschte Zahlen. Unter jeder Ansicht steht die Unschärfe.</li>
+			<li>Antworten werden während der Umfrage nur in Bündeln von mindestens 3 gespeichert.</li>
+			<li>Nach dem Einfrieren gibt es keine Rohantworten mehr, nur noch die veröffentlichten Ergebnisse und die Teilnehmerzahl.</li>
+			<li>Die eingeladenen Namen sind für alle Teilnehmenden vor dem Antworten sichtbar.</li>
+			<li>
+				Nicht geschützt: ein Betreiber, der den ausgelieferten Code verändert oder den
+				Arbeitsspeicher des Servers live mitschneidet, und Eingeladene, die sich mit dem Ersteller absprechen.
+			</li>
+		</ul>
+	</section>
 
 	<section class="key-section">
 		<h2>Öffentlicher Schlüssel</h2>
@@ -123,6 +144,12 @@
 		background: var(--color-surface);
 		resize: none;
 		color: var(--color-primary);
+	}
+	.promise {
+		margin: 0;
+		padding-left: var(--space-3);
+		line-height: 1.7;
+		color: var(--color-muted);
 	}
 	.copy-btn {
 		margin-top: var(--space-2);

@@ -3,7 +3,7 @@ import { count, eq, sql } from 'drizzle-orm';
 import { answerDb } from './answer-db';
 import { identityDb } from './identity-db';
 import { invitations, signingGrants, surveyCreators, surveySigningKeys, users } from '../../../drizzle/identity-schema';
-import { responses, surveyPublicKeys, surveys } from '../../../drizzle/answer-schema';
+import { responses, resultSnapshots, surveyPublicKeys, surveys } from '../../../drizzle/answer-schema';
 import { lockSurveyInvitations, type IdentityTransaction } from './survey-invitation-lock';
 import { generateSurveyKeyMaterial } from './blind-signer';
 import type { Survey, SurveyConfig } from '../types/survey';
@@ -154,6 +154,16 @@ export async function listSurveys(): Promise<Survey[]> {
 	return rows.map((row) => ({ ...row, config: row.config as SurveyConfig }));
 }
 
+// After the freeze the raw rows are gone; the published snapshot is then the only count left.
+export async function getFrozenResponseCount(surveyId: string): Promise<number | null> {
+	const [row] = await answerDb
+		.select({ data: resultSnapshots.data })
+		.from(resultSnapshots)
+		.where(eq(resultSnapshots.surveyId, surveyId))
+		.limit(1);
+	return row ? (row.data as { responseCount: number }).responseCount : null;
+}
+
 // The only function that reads both databases; it returns counts only, never identities.
 export async function getSurveyProgress(
 	surveyId: string
@@ -166,5 +176,6 @@ export async function getSurveyProgress(
 		.select({ value: count() })
 		.from(responses)
 		.where(eq(responses.surveyId, surveyId));
-	return { invited: invited.value, responded: responded.value };
+	const frozenCount = await getFrozenResponseCount(surveyId);
+	return { invited: invited.value, responded: frozenCount ?? responded.value };
 }

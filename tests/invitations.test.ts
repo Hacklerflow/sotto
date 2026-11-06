@@ -11,7 +11,7 @@ import {
 	redeemInvitation
 } from '../src/lib/server/invitations';
 import { signingGrants, surveyCreators, users } from '../drizzle/identity-schema';
-import { responses, surveys } from '../drizzle/answer-schema';
+import { responses, resultSnapshots, surveys } from '../drizzle/answer-schema';
 import type { SurveyConfig } from '../src/lib/types/survey';
 
 const defaultConfig: SurveyConfig = {
@@ -95,6 +95,17 @@ test('getSurveyProgress counts invitations and responses separately', async () =
 		.insert(responses)
 		.values({ surveyId: survey.id, blindSignature: 'sig', answers: {} });
 	expect(await getSurveyProgress(survey.id)).toEqual({ invited: 3, responded: 1 });
+});
+
+test('getSurveyProgress takes the response count from the snapshot once frozen', async () => {
+	const survey = await createSurvey('Frozen progress', defaultConfig);
+	await createInvitations(survey.id, [{ email: 'f1@test.com', name: 'F1' }]);
+	await answerDb.insert(resultSnapshots).values({
+		surveyId: survey.id,
+		data: { responseCount: 14, epsilon: 6, dimensions: [], categories: [] }
+	});
+	await answerDb.update(surveys).set({ status: 'closed' }).where(eq(surveys.id, survey.id));
+	expect(await getSurveyProgress(survey.id)).toEqual({ invited: 1, responded: 14 });
 });
 
 test('invite load does not reveal redemption', async () => {

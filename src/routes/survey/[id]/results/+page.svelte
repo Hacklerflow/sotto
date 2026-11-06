@@ -17,6 +17,10 @@
 		void resumePendingSubmission(data.surveyId);
 	});
 
+	function noiseCaption(plusMinus: number): string {
+		return `Werte bewusst verrauscht: ± ${plusMinus} (in 9 von 10 Fällen)`;
+	}
+
 	function questionText(questions: { id: string; text: string }[], id: string): string {
 		return questions.find((question) => question.id === id)?.text ?? id;
 	}
@@ -66,7 +70,7 @@
 						)}
 					</h2>
 					{#if dimension.points.length === 0}
-						<p class="empty">Zu wenige Antworten für eine anonyme Darstellung.</p>
+						<p class="empty">Keine Werte in dieser Ansicht.</p>
 					{:else if dimension.chartType === 'sankey'}
 						<SankeyChart data={dimension} config={dimensionConfig} />
 					{:else if dimension.chartType === 'scatter'}
@@ -75,6 +79,11 @@
 						<BubbleChart data={dimension} config={dimensionConfig} />
 					{:else}
 						<BarChart data={dimension} config={dimensionConfig} />
+					{/if}
+					<p class="caption">{noiseCaption(dimension.plusMinus)}</p>
+					{#if dimension.chartType === 'bubble'}
+						<p class="caption">Personen mit Angabe zu allen drei Fragen</p>
+						<p class="caption">Mittelwerte bewusst verrauscht.</p>
 					{/if}
 				</section>
 			{/if}
@@ -85,6 +94,7 @@
 				<section class="chart-section">
 					<h2>{distribution.questionText}</h2>
 					<DistributionBar {distribution} />
+					<p class="caption">{noiseCaption(distribution.plusMinus)}</p>
 				</section>
 			{/each}
 		{/if}
@@ -173,6 +183,11 @@
 		padding: var(--space-3);
 		border: 1px solid var(--color-border);
 		border-radius: 12px;
+	}
+	.caption {
+		margin: var(--space-1) 0 0;
+		font-size: var(--font-size-small);
+		color: var(--color-muted);
 	}
 	.empty {
 		color: var(--color-muted);
