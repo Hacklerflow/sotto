@@ -2,7 +2,7 @@
 import { fireEvent, render } from '@testing-library/svelte';
 import { expect, test } from 'vitest';
 import SurveyBuilder from '../src/lib/components/SurveyBuilder.svelte';
-import { countViews, validateSurveyConfig, type Question } from '../src/lib/types/survey';
+import { assertCreationPolicy, countViews, validateSurveyConfig, type Question } from '../src/lib/types/survey';
 
 const valid: Record<string, unknown> & { questions: Question[] } = {
 	questions: [
@@ -297,16 +297,22 @@ const threeChoiceQuestions: Question[] = [
 	{ id: 'q3', text: 'C', type: 'single-choice', options: ['x', 'y'] }
 ];
 
-test('rejects a config whose views would get less than ± 2 noise', () => {
+test('creation policy rejects a config whose views would get less than ± 2 noise', () => {
+	const tooSharp = validateSurveyConfig({ questions: threeChoiceQuestions, distributions: ['q1'], epsilon: 6 });
+	expect(() => assertCreationPolicy(tooSharp)).toThrow(
+		'noise too small: choose a smaller epsilon or more views'
+	);
+	const enoughNoise = validateSurveyConfig({
+		questions: threeChoiceQuestions,
+		distributions: ['q1', 'q2', 'q3'],
+		epsilon: 6
+	});
+	expect(() => assertCreationPolicy(enoughNoise)).not.toThrow();
+});
+
+test('loading a stored survey does not apply the creation policy', () => {
 	expect(() =>
 		validateSurveyConfig({ questions: threeChoiceQuestions, distributions: ['q1'], epsilon: 6 })
-	).toThrow('noise too small: choose a smaller epsilon or more views');
-	expect(() =>
-		validateSurveyConfig({
-			questions: threeChoiceQuestions,
-			distributions: ['q1', 'q2', 'q3'],
-			epsilon: 6
-		})
 	).not.toThrow();
 });
 

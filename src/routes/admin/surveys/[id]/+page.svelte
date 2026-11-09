@@ -164,7 +164,9 @@
 	{/if}
 
 	<nav class="actions">
-		<a href="/admin/surveys/{surveyId}/invitations" class="action-btn">Teilnehmer einladen</a>
+		{#if !survey.thresholdMet}
+			<a href="/admin/surveys/{surveyId}/invitations" class="action-btn">Teilnehmer einladen</a>
+		{/if}
 		<a href="/survey/{surveyId}/results" class="action-btn">Ergebnisse ansehen</a>
 		<button type="button" class="action-btn secondary" onclick={copyResultsLink}>
 			{copied ? 'Kopiert!' : 'Ergebnis-Link kopieren'}

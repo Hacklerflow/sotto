@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { adminFetch } from '../../../../lib/client/admin-session';
 	import SurveyBuilder from '../../../../lib/components/SurveyBuilder.svelte';
-	import { EPSILON_DEFAULT, validateSurveyConfig, type Dimension, type Question, type SurveyConfig } from '../../../../lib/types/survey';
+	import { assertCreationPolicy, EPSILON_DEFAULT, validateSurveyConfig, type Dimension, type Question, type SurveyConfig } from '../../../../lib/types/survey';
 
 	interface Group {
 		id: string;
@@ -20,6 +20,7 @@
 	let distributions = $state<string[]>([]);
 	let epsilon = $state(EPSILON_DEFAULT);
 	let selectedGroupId = $state('');
+	let groupSelect = $state<HTMLSelectElement | undefined>();
 	let groups = $state<Group[]>([]);
 	let errorMessage = $state('');
 	let submitting = $state(false);
@@ -66,11 +67,14 @@
 		}
 		if (!selectedGroupId) {
 			errorMessage = 'Bitte eine Gruppe auswählen.';
+			// The message sits below the submit button; bring the missing field into view instead.
+			groupSelect?.focus();
 			return;
 		}
 		let config: SurveyConfig;
 		try {
 			config = validateSurveyConfig(draft);
+			assertCreationPolicy(config);
 		} catch (cause) {
 			errorMessage = cause instanceof Error ? cause.message : 'Ungültige Konfiguration.';
 			return;
@@ -154,7 +158,7 @@
 
 			<label>
 				<span class="label-text">Gruppe</span>
-				<select bind:value={selectedGroupId}>
+				<select bind:value={selectedGroupId} bind:this={groupSelect}>
 					<option value="">— Gruppe wählen —</option>
 					{#each groups as group (group.id)}
 						<option value={group.id}>{group.name}</option>

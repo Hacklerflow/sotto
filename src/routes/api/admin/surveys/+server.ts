@@ -2,7 +2,11 @@ import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isAdminRequest } from '../../../../lib/server/auth';
 import { createSurvey, listSurveys } from '../../../../lib/server/invitations';
-import { validateSurveyConfig, type SurveyConfig } from '../../../../lib/types/survey';
+import {
+	assertCreationPolicy,
+	validateSurveyConfig,
+	type SurveyConfig
+} from '../../../../lib/types/survey';
 
 export const GET: RequestHandler = async ({ request }) => {
 	if (!isAdminRequest(request)) error(401, 'Unauthorized');
@@ -21,6 +25,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	let normalizedConfig: SurveyConfig;
 	try {
 		normalizedConfig = validateSurveyConfig(config);
+		assertCreationPolicy(normalizedConfig);
 	} catch (cause) {
 		error(400, cause instanceof Error ? cause.message : 'Invalid config');
 	}

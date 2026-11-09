@@ -199,8 +199,13 @@ function questionById(questions: Question[], id: string): Question {
 	return question;
 }
 
-// The floor of ± 2 per view holds on the server too, so no request can publish a view with less
-// noise. A size view is gated by its dimension's count interval.
+// Creation policy, not structure: the floor of ± 2 per view is enforced when a survey is created
+// (API and builder), never when a stored survey is loaded, so a later change of the floor cannot
+// break existing or frozen surveys. A size view is gated by its dimension's count interval.
+export function assertCreationPolicy(config: SurveyConfig): void {
+	assertMinimumNoise(config, countViews(config));
+}
+
 function assertMinimumNoise(
 	config: Pick<SurveyConfig, 'questions' | 'dimensions' | 'distributions' | 'epsilon'>,
 	viewCount: number
@@ -305,7 +310,6 @@ export function validateSurveyConfig(config: unknown): SurveyConfig {
 	const viewCount = countViews({ dimensions, distributions });
 	if (viewCount < 1) throw new Error('at least one view required');
 	if (viewCount > MAXIMUM_VIEWS) throw new Error(`at most ${MAXIMUM_VIEWS} views per survey`);
-	assertMinimumNoise({ questions, dimensions, distributions, epsilon }, viewCount);
 
 	return { questions, dimensions, visualizations, distributions, epsilon };
 }
