@@ -33,6 +33,8 @@ cp .env.example .env
 
 ## 4. Container starten
 
+Die öffentliche Adresse (`ORIGIN`) wird beim Bauen fest eingebaut (Build-Argument in `docker-compose.prod.yml`); adapter-node liest sie zur Laufzeit nicht mehr. Ändert sich die Domain, muss neu gebaut werden.
+
 ```bash
 docker compose -f docker-compose.prod.yml up -d --build
 ```

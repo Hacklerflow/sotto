@@ -2,11 +2,12 @@
 # commit hash passed in as BUILD_HASH so /trust/expert can show what is running.
 FROM node:22-alpine AS build
 ARG BUILD_HASH=unknown
+ARG ORIGIN
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 COPY . .
-RUN IDENTITY_DB_URL=build-placeholder ANSWER_DB_URL=build-placeholder npm run build && npm prune --omit=dev
+RUN ORIGIN=$ORIGIN IDENTITY_DB_URL=build-placeholder ANSWER_DB_URL=build-placeholder npm run build && npm prune --omit=dev
 
 FROM node:22-alpine
 WORKDIR /app

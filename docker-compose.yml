@@ -1,10 +1,12 @@
 services:
   sotto-web:
-    build: .
+    build:
+      context: .
+      args:
+        ORIGIN: https://${SOTTO_DOMAIN:-localhost}
     environment:
       IDENTITY_DB_URL: postgres://sotto:${IDENTITY_DB_PASSWORD:?Set IDENTITY_DB_PASSWORD}@sotto-identity-db:5432/sotto_identity
       ANSWER_DB_URL: postgres://sotto:${ANSWER_DB_PASSWORD:?Set ANSWER_DB_PASSWORD}@sotto-answer-db:5432/sotto_answer
-      ORIGIN: https://${SOTTO_DOMAIN:-localhost}
     expose:
       - "3000"
     depends_on:
